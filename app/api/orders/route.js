@@ -125,8 +125,12 @@ export async function POST(req) {
     // balance — never 5× — mirroring the RAM module and the atomic SQL fn.
     const categoryLower = String(member.category || '').trim().toLowerCase()
     const isRetireeMember = categoryLower === 'r' || categoryLower.includes('retire');
-    const rawLoanLimit = (isRetireeMember ? memberSavings : memberSavings * 5) - outstandingLoansTotal;
-    const baseEligible = globalLimit > 0 ? Math.min(Math.max(rawLoanLimit, 0), globalLimit) : Math.max(rawLoanLimit, 0);
+    // min(savings × 5, global limit) FIRST, then what is already borrowed comes
+    // off the ceiling — the order the atomic functions use. Capping afterwards
+    // let a member with a large existing loan see the whole limit as free room.
+    const savingsPower = isRetireeMember ? memberSavings : memberSavings * 5;
+    const ceiling = globalLimit > 0 ? Math.min(savingsPower, globalLimit) : savingsPower;
+    const baseEligible = Math.max(0, ceiling - outstandingLoansTotal);
     let loanEligible = baseEligible;  // will be capped by cycle limit below
 
     // Price lines from DELIVERY branch

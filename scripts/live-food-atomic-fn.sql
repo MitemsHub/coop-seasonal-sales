@@ -65,22 +65,77 @@ BEGIN
   v_member_loans := COALESCE(v_member.loans, 0);
   v_global_limit := COALESCE(v_member.global_limit, 0);
 
-  -- Calculate cross-module exposure (Food + Exhibition) for current calendar year
+  -- Calculate cross-module exposure (Food + Exhibition) for the season's year
   v_year_start := date_trunc('year', NOW());
 
   SELECT COALESCE(SUM(CASE WHEN payment_option = 'Loan' THEN total_amount ELSE 0 END), 0),
          COALESCE(SUM(CASE WHEN payment_option = 'Savings' THEN total_amount ELSE 0 END), 0)
   INTO v_loan_exposure, v_savings_exposure
   FROM (
-    SELECT total_amount, payment_option::text FROM orders
-    WHERE member_id = p_member_id
-      AND status IN ('Pending', 'Posted', 'Delivered')
-      AND cycle_id = (SELECT id FROM cycles WHERE is_active ORDER BY id DESC LIMIT 1)
+    SELECT
+      -- A food loan is already carried on the member's balance at goods value,
+      -- so the room it consumed is the principal (line amounts), not the
+      -- repayable total that carries distribution interest.
+      CASE WHEN o.payment_option::text = 'Loan'
+        THEN COALESCE(
+          (SELECT SUM(ol.amount) FROM order_lines ol WHERE ol.order_id = o.order_id),
+          o.total_amount
+        )
+        ELSE o.total_amount
+      END AS total_amount,
+      o.payment_option::text AS payment_option
+    FROM orders o
+    WHERE o.member_id = p_member_id
+      AND o.status IN ('Pending', 'Posted', 'Delivered')
+      -- Food counts for the year of its DISTRIBUTION, not the year the row was
+      -- written: a 2025 cycle delivered in January is 2025 food, and that loan
+      -- is already on the member's balance. A created-at window counted it a
+      -- second time and blocked food the member could actually afford.
+      -- The same rule as check_exhibition_exposure_atomic and the Checker.
+      AND COALESCE(
+        (
+          SELECT COALESCE(
+            NULLIF(substring(fc.name from '(?:19|20)[0-9]{2}'), '')::int,
+            EXTRACT(YEAR FROM fc.created_at)::int
+          )
+          FROM cycles fc
+          WHERE fc.id = o.cycle_id
+        ),
+        EXTRACT(YEAR FROM o.created_at)::int
+      ) = COALESCE(
+        (
+          SELECT EXTRACT(YEAR FROM ec.starts_at)::int
+          FROM exhibition_cycles ec
+          WHERE ec.status = 'active'
+          LIMIT 1
+        ),
+        EXTRACT(YEAR FROM NOW())::int
+      )
     UNION ALL
-    SELECT total_amount, payment_option::text FROM exhibition_orders
-    WHERE member_id = p_member_id
-      AND status IN ('Pending', 'Approved', 'Delivered')
-      AND cycle_id = (SELECT id FROM cycles WHERE is_active ORDER BY id DESC LIMIT 1)
+    -- Exhibition orders on the same basis as check_exhibition_exposure_atomic:
+    -- the season's own cycle, and the cycle's include-interest setting decides
+    -- whether the repayable total or the goods principal consumed the room.
+    SELECT
+      CASE WHEN COALESCE(
+             (SELECT ec2.exh_loan_cap_include_interest FROM exhibition_cycles ec2 WHERE ec2.id = eo.cycle_id),
+             TRUE)
+           THEN eo.total_amount
+           ELSE COALESCE((SELECT SUM(eol.amount) FROM exhibition_order_lines eol WHERE eol.order_id = eo.id), eo.total_amount)
+      END AS total_amount,
+      eo.payment_option::text AS payment_option
+    FROM exhibition_orders eo
+    WHERE eo.member_id = p_member_id
+      AND eo.status IN ('Pending', 'Approved', 'Delivered', 'Confirmed')
+      AND (
+        eo.cycle_id IN (SELECT id FROM exhibition_cycles WHERE status = 'active')
+        OR (
+          NOT EXISTS (SELECT 1 FROM exhibition_cycles WHERE status = 'active')
+          AND date_trunc('year', COALESCE(
+            (SELECT ec3.starts_at FROM exhibition_cycles ec3 WHERE ec3.id = eo.cycle_id),
+            NOW()
+          )) = date_trunc('year', NOW())
+        )
+      )
   ) combined;
 
   -- Compute limits (mirrors /api/orders/route.js logic)
@@ -91,12 +146,18 @@ BEGIN
   -- Loan eligibility: base from savings, no hardcoded facility or cap.
   -- RETIREE RULE: retirees (category R) may borrow at most their savings
   -- balance — never 5× savings — mirroring the RAM module and /api/orders.
+  -- min(savings × 5, global limit) less what is already taken — the same rule,
+  -- and the same order, as check_exhibition_exposure_atomic. Capping after the
+  -- subtraction left members with a big existing loan their whole ceiling free.
   IF v_group = 'retiree' THEN
-    v_raw_loan_limit := v_member_savings - v_outstanding;
+    v_raw_loan_limit := v_member_savings;
   ELSE
-    v_raw_loan_limit := v_member_savings * 5 - v_outstanding;
+    v_raw_loan_limit := v_member_savings * 5;
   END IF;
-  v_effective_limit := CASE WHEN v_global_limit > 0 THEN LEAST(v_raw_loan_limit, v_global_limit) ELSE v_raw_loan_limit END;
+  IF v_global_limit > 0 THEN
+    v_raw_loan_limit := LEAST(v_raw_loan_limit, v_global_limit);
+  END IF;
+  v_effective_limit := v_raw_loan_limit - v_outstanding;
   v_base_eligible := GREATEST(0, v_effective_limit);
   -- loanEligible will be set by cycle-cap enforcement below
   v_loan_eligible := v_base_eligible;

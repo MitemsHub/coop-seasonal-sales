@@ -135,13 +135,18 @@ BEGIN
     v_group := 'active';
   END IF;
 
-  -- Savings × 5 less everything already taken, capped by the member's global
-  -- limit. Exposure already nets out this cycle's exhibition loans, so no
-  -- second subtraction happens on this path.
-  v_space := v_member_savings * 5 - v_outstanding;
+  -- min(savings × 5, global limit), less everything already taken. The order
+  -- matters: the global limit is the member's ceiling on how much they may
+  -- borrow, so it caps savings × 5 FIRST and the loans already on the file
+  -- then come off that ceiling. Capping after the subtraction let a member
+  -- with a big existing loan still see the whole limit as free room (E00071:
+  -- 25,151,250 vs a 13,000,000 ceiling and 10,000,000 already borrowed read
+  -- as 13,000,000 of room instead of 3,000,000).
+  v_space := v_member_savings * 5;
   IF v_global_limit > 0 THEN
     v_space := LEAST(v_space, v_global_limit);
   END IF;
+  v_space := v_space - v_outstanding;
 
   IF v_group = 'retiree' THEN
     -- Retirees never get the multiplier: strictly savings minus all loans.
@@ -153,19 +158,23 @@ BEGIN
     v_p2_op := '-';
   ELSE
     v_loan_eligible := GREATEST(0, v_space);
-    -- When the global limit is what capped the room, that cap is the figure
-    -- the officer needs to see, not savings × 5.
-    IF v_global_limit > 0 AND (v_member_savings * 5 - v_outstanding) > v_global_limit THEN
+    -- Print the same ceiling the arithmetic used — the global limit when it is
+    -- the smaller of it and savings × 5 — then subtract what is already on the
+    -- file, so the composition always reconciles with the figure above it.
+    IF v_global_limit > 0 AND v_member_savings * 5 > v_global_limit THEN
       v_p1_label := 'Global limit';
       v_p1_amount := v_global_limit;
-      v_p2_label := '';
-      v_p2_amount := 0;
     ELSE
       v_p1_label := 'Savings × 5';
       v_p1_amount := v_member_savings * 5;
+    END IF;
+    IF v_outstanding > 0 THEN
       v_p2_label := 'already on loan';
       v_p2_amount := v_outstanding;
       v_p2_op := '-';
+    ELSE
+      v_p2_label := '';
+      v_p2_amount := 0;
     END IF;
   END IF;
 
@@ -211,11 +220,17 @@ BEGIN
             -- ceiling stays the absolute cap for the season.
             v_grace := GREATEST(0, TRUNC(COALESCE(v_policy.exh_loan_grace_amount_cap_pensioner, 0)));
             v_loan_eligible := v_space + v_grace;
-            v_p1_label := 'Loan Space';
-            v_p1_amount := v_space;
-            v_p2_label := 'Pensioner grace';
-            v_p2_amount := v_grace;
-            v_p2_op := '+';
+            -- Space already carries "ceiling − already on loan"; the grace
+            -- continues that composition rather than replacing it.
+            IF v_p2_label = 'already on loan' THEN
+              v_p3_label := 'Pensioner grace';
+              v_p3_amount := v_grace;
+              v_p3_op := '+';
+            ELSE
+              v_p2_label := 'Pensioner grace';
+              v_p2_amount := v_grace;
+              v_p2_op := '+';
+            END IF;
             IF v_ceiling > 0 THEN
               v_loan_eligible := LEAST(v_loan_eligible, GREATEST(0, v_ceiling - v_cycle_loan_total));
               IF v_loan_eligible < v_space + v_grace THEN
@@ -225,6 +240,8 @@ BEGIN
                 v_p2_label := 'borrowed this season';
                 v_p2_amount := v_cycle_loan_total;
                 v_p2_op := '-';
+                v_p3_label := '';
+                v_p3_amount := 0;
               END IF;
             END IF;
           ELSE
@@ -267,11 +284,18 @@ BEGIN
           IF v_space > 0 THEN
             -- Space already nets out this season's usage, so the pool rides flat.
             v_loan_eligible := v_space + v_grace;
-            v_p1_label := 'Loan Space';
-            v_p1_amount := v_space;
-            v_p2_label := v_pool_label;
-            v_p2_amount := v_grace;
-            v_p2_op := '+';
+            -- The ceiling and the loans already taken stay visible under the
+            -- space, so "Global limit 13,000,000 − already on loan 10,000,000
+            -- + Grace from MC 2,000,000" adds up to the 5,000,000 shown.
+            IF v_p2_label = 'already on loan' THEN
+              v_p3_label := v_pool_label;
+              v_p3_amount := v_grace;
+              v_p3_op := '+';
+            ELSE
+              v_p2_label := v_pool_label;
+              v_p2_amount := v_grace;
+              v_p2_op := '+';
+            END IF;
           ELSE
             v_loan_eligible := GREATEST(0, v_grace - v_cycle_loan_total);
             v_p1_label := 'Loan Space';
