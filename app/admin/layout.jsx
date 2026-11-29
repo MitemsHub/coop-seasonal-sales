@@ -11,6 +11,7 @@ import ThemeToggle from '../components/ui/ThemeToggle'
 import Breadcrumbs from '../components/ui/Breadcrumbs'
 import BreadcrumbHint from '../components/ui/BreadcrumbHint'
 import { getTrail } from '@/lib/breadcrumbs'
+import DeskNotificationsToaster from '../components/DeskNotificationsToaster'
 import useFocusTrap, { useIsMobileView } from '../hooks/useFocusTrap'
 import {
   ArrowLeft,
@@ -448,6 +449,7 @@ export default function AdminLayout({ children }) {
     if (pathname.startsWith('/admin/exhibition/reports')) return 'exh_reports'
     if (pathname.startsWith('/admin/exhibition/raffle')) return 'exh_raffle'
     if (pathname.startsWith('/admin/exhibition/checker')) return 'exh_checker'
+    if (pathname.startsWith('/admin/exhibition/attendance')) return 'exh_attendance'
     if (pathname.startsWith('/admin/exhibition/audit')) return 'exh_audit'
     return ''
   }, [pathname])
@@ -671,6 +673,7 @@ export default function AdminLayout({ children }) {
                 {exhOpsOpen && (
                   <div className="mt-0.5 space-y-0.5 pl-4">
                     <NavLink href="/admin/exhibition/checker" label="Checker" icon={SearchCheck} active={activeKey === 'exh_checker'} collapsed={false} onNavigate={navOnClick} />
+                    <NavLink href="/admin/exhibition/attendance" label="Attendance" icon={ClipboardList} active={activeKey === 'exh_attendance'} collapsed={false} onNavigate={navOnClick} />
                     <NavLink href="/admin/exhibition/vendors" label="Vendors" icon={Store} active={activeKey === 'exh_vendors'} collapsed={false} onNavigate={navOnClick} />
                     <NavLink href="/admin/exhibition/products" label="Products" icon={Package} active={activeKey === 'exh_products'} collapsed={false} onNavigate={navOnClick} />
                     <NavLink href="/admin/exhibition/banks" label="Banks" icon={Landmark} active={activeKey === 'exh_banks'} collapsed={false} onNavigate={navOnClick} />
@@ -784,7 +787,12 @@ export default function AdminLayout({ children }) {
         </header>
 
         {/* Page */}
-        <main className="min-h-0 flex-1 overflow-y-auto"><Suspense fallback={contentSkeleton}>{children}</Suspense></main>
+        <main className="min-h-0 flex-1 overflow-y-auto">
+          {/* Orders waiting for approval, and raffle tickets earned, reach the
+              desk as toasts wherever it is working. */}
+          <DeskNotificationsToaster audience="admin" />
+          <Suspense fallback={contentSkeleton}>{children}</Suspense>
+        </main>
       </div>
     </div>
   )

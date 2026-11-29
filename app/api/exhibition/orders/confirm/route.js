@@ -13,6 +13,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
 import { validateSession } from '@/lib/validation'
 import { logExhibitionAudit } from '@/lib/exhibitionAudit'
+import { notifyOrderConfirmed, notifyRaffleIfEligible } from '@/lib/exhibitionOrderNotify'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -42,7 +43,7 @@ export async function POST(request) {
     const supabase = createClient()
     const { data: order, error } = await supabase
       .from('exhibition_orders')
-      .select('id, order_id, member_id, status, delivered_at, member_confirmed_at')
+      .select('id, order_id, member_id, cycle_id, status, delivered_at, member_confirmed_at')
       .eq('order_id', orderId)
       .maybeSingle()
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
@@ -100,7 +101,16 @@ export async function POST(request) {
       actorLabel: `Member · ${memberId}`,
     })
 
-    return NextResponse.json({ ok: true, status: 'Confirmed', confirmed_at: now })
+    // The stand hears its order is settled and the desk gets its copy; the
+    // confirmation may also be what earns the member their raffle ticket.
+    await notifyOrderConfirmed(supabase, [order])
+    const raffle = await notifyRaffleIfEligible(supabase, {
+      memberId,
+      cycleId: order.cycle_id,
+      orderId: order.order_id,
+    })
+
+    return NextResponse.json({ ok: true, status: 'Confirmed', confirmed_at: now, raffle })
   } catch (e) {
     return NextResponse.json({ ok: false, error: e.message || 'Failed to confirm receipt' }, { status: 500 })
   }

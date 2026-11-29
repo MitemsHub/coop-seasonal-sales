@@ -4,7 +4,8 @@ import { Suspense, useEffect, useRef, useState } from 'react'
 import CycleTag from '../components/CycleTag'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { ArrowRight, BarChart3, ChevronDown, Landmark, LayoutDashboard, LogOut, Menu, Package, PanelLeftClose, PanelLeftOpen, ShoppingBag, Store, X } from 'lucide-react'
+import { ArrowRight, BarChart3, ChevronDown, ClipboardCheck, Landmark, LayoutDashboard, LogOut, Menu, MessageSquare, Package, PanelLeftClose, PanelLeftOpen, ShoppingBag, Store, X } from 'lucide-react'
+import DeskNotificationsToaster from '../components/DeskNotificationsToaster'
 import Breadcrumbs from '../components/ui/Breadcrumbs'
 import { getTrail } from '@/lib/breadcrumbs'
 
@@ -13,6 +14,8 @@ const NAV = [
   { href: '/vendor/products', label: 'Products', icon: Package },
   { href: '/vendor/orders', label: 'Orders', icon: ShoppingBag },
   { href: '/vendor/banks', label: 'Banks', icon: Landmark },
+  { href: '/vendor/attendance', label: 'Attendance', icon: ClipboardCheck },
+  { href: '/vendor/messages', label: 'Messages', icon: MessageSquare },
   { href: '/vendor/reports', label: 'Report', icon: BarChart3 },
 ]
 
@@ -392,6 +395,9 @@ export default function VendorLayout({ children }) {
               </div>
             </div>
           )}
+          {/* The stand's own inbox: an approval, a confirmation, a thank-you
+              for its attendance, or a member's message. */}
+          <DeskNotificationsToaster audience="vendor" />
           <Suspense fallback={contentSkeleton}>{children}</Suspense>
         </main>
       </div>

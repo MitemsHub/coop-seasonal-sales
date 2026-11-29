@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabaseServer'
 import { getVendorContext } from '../../_session'
 import { reserveSkus } from '@/lib/skuFormat'
 import { cleanProductImages } from '@/lib/exhibitionProductImages'
+import { notify } from '@/lib/notify'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -171,6 +172,19 @@ export async function POST(req) {
         return NextResponse.json({ error: 'Coop Exhibition is not set up yet. Run the exhibition migration in Supabase.' }, { status: 500 })
       }
       return NextResponse.json({ error: error.message || 'Failed to create product' }, { status: 500 })
+    }
+
+    // A new product waits for the admin's approval, so the desk is told now
+    // rather than when the stand wonders why it is not in the catalogue.
+    if (data?.approval_status === 'pending') {
+      await notify(supabase, {
+        audience: 'admin',
+        kind: 'product-pending',
+        title: 'A product is waiting for approval',
+        body: `${data.name || 'New product'} (${data.sku || 'no SKU'}) from ${ctx.vendor_code || 'a stand'}.`,
+        href: '/admin/exhibition/products',
+        dedupeKey: `product:${data.id}:pending:admin`,
+      })
     }
 
     return NextResponse.json({

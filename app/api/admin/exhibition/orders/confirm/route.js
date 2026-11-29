@@ -8,6 +8,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
 import { logExhibitionAudit } from '@/lib/exhibitionAudit'
 import { validateSession, validateNumber } from '@/lib/validation'
+import { notifyOrderConfirmed, notifyRaffleIfEligible } from '@/lib/exhibitionOrderNotify'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -67,6 +68,18 @@ export async function POST(req) {
       actorLabel: 'System admin',
       note: 'Receipt confirmed on behalf of the member at the admin desk',
     })
+
+    // A desk confirmation is the same fact as a member tap: the stands and the
+    // desk hear it, and the member's spend may have just earned a raffle ticket.
+    const confirmedRows = toConfirm.map((id) => byId.get(Number(id))).filter(Boolean)
+    await notifyOrderConfirmed(supabase, confirmedRows)
+    for (const row of confirmedRows) {
+      await notifyRaffleIfEligible(supabase, {
+        memberId: row.member_id,
+        cycleId: row.cycle_id,
+        orderId: row.order_id,
+      })
+    }
 
     return NextResponse.json({ ok: true, confirmed: toConfirm, failed })
   } catch (e) {

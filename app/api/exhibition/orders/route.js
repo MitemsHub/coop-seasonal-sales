@@ -19,6 +19,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
 import { csrfGuard } from '@/lib/csrf'
 import { validateMemberId, validateNumber, validatePaymentOption, validateSession } from '@/lib/validation'
+import { notifyOrderPending } from '@/lib/exhibitionOrderNotify'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -348,6 +349,12 @@ export async function POST(req) {
       if (!result?.ok) {
         return NextResponse.json({ ok: false, error: result?.error || 'Could not place the order.' }, { status: 400 })
       }
+
+      // The admin desk approves next, so it is told the moment the order
+      // exists — including orders raised by a counter invoice.
+      await notifyOrderPending(supabase, [
+        { order_id: result.order_id, member_id: memberId, total: Number(result.total || 0) },
+      ])
 
       return NextResponse.json({
         ok: true,

@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabaseServer'
 import { logExhibitionAudit } from '@/lib/exhibitionAudit'
 import { closedCycleIds } from '@/lib/exhibitionCycleGuard'
 import { validateSession, validateNumber } from '@/lib/validation'
+import { notifyOrderApproved } from '@/lib/exhibitionOrderNotify'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -104,6 +105,13 @@ export async function POST(req) {
     } catch {
       // A failed notification must never fail the approval.
     }
+
+    // Each stand in the order hears that it may prepare the goods; the member
+    // has the toast and the bell above. Deduped, so a re-approval is silent.
+    await notifyOrderApproved(
+      supabase,
+      toApproveFinal.map((id) => byIdFinal.get(Number(id))).filter(Boolean)
+    )
 
     await logExhibitionAudit(toApproveFinal, { action: 'Approved', actorType: 'admin', actorLabel: 'System admin' })
 
