@@ -9,8 +9,10 @@ import { thumbUrl } from '@/lib/imageUrl'
 import { useRouter } from 'next/navigation'
 import {
   CheckCircle2,
+  MessageSquare,
   Package,
   Receipt,
+  Star,
   Store,
 } from 'lucide-react'
 import ProtectedRoute from '../../components/ProtectedRoute'
@@ -57,6 +59,14 @@ function ExhibitionOrdersContent() {
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  // The order the member has just confirmed — confirmation is the natural
+  // moment to ask how the exhibition felt, and that comment is what the home
+  // page shows under "What people say".
+  const [reviewFor, setReviewFor] = useState('')
+  const [reviewText, setReviewText] = useState('')
+  const [reviewRating, setReviewRating] = useState(5)
+  const [reviewBusy, setReviewBusy] = useState(false)
+  const [reviewed, setReviewed] = useState({})
 
   useEffect(() => {
     if (!memberId) return
@@ -106,13 +116,52 @@ function ExhibitionOrdersContent() {
           o.order_id === orderId ? { ...o, status: 'Confirmed', member_confirmed_at: json.confirmed_at } : o
         )
       )
-      setNotice(`Order ${orderId} confirmed. Thank you!`)
+      setNotice(
+        json?.raffle?.eligible
+          ? `Order ${orderId} confirmed. Thank you! You have earned a raffle ticket — it is in the draw.`
+          : `Order ${orderId} confirmed. Thank you!`
+      )
+      setReviewFor(orderId)
+      setReviewText('')
+      setReviewRating(5)
       setConfirmTarget('')
     } catch {
       setConfirmTarget('')
       setError('Could not reach the Coop right now. Please try again.')
     } finally {
       setConfirming('')
+    }
+  }
+
+  // The member's comment about the exhibition. It goes to the same reviews the
+  // food distribution uses, so it lands in "What people say" on the home page
+  // rather than in a second, quieter place.
+  const submitReview = async (order) => {
+    if (reviewBusy || !memberId) return
+    setReviewBusy(true)
+    setError('')
+    try {
+      const res = await fetch('/api/reviews', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          member_id: memberId,
+          module: 'exhibition',
+          order_id: order.order_id,
+          rating: reviewRating,
+          review_text: reviewText.trim(),
+          reviewer_name: order.member_name_snapshot || '',
+        }),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok || !json?.ok) throw new Error(json?.error || 'Could not save your comment.')
+      setReviewed((prev) => ({ ...prev, [order.order_id]: true }))
+      setReviewFor('')
+      setNotice('Thank you — your comment is now on the What people say section.')
+    } catch (e) {
+      setError(e.message || 'Could not save your comment.')
+    } finally {
+      setReviewBusy(false)
     }
   }
 
@@ -232,11 +281,25 @@ function ExhibitionOrdersContent() {
                         </div>
                         <div className="mt-1 text-chips text-muted">{fmtDate(o.created_at)}</div>
                       </div>
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center justify-end gap-3">
                         <div className="text-right">
                           <div className="text-chips font-medium text-muted">{o.payment_option}</div>
                           <div className="text-sm font-bold tabular-nums text-fg">{naira(o.total_amount)}</div>
                         </div>
+                        {(() => {
+                          const vendorId = (o.lines || []).find((l) => l.vendor_id)?.vendor_id
+                          if (!vendorId) return null
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => router.push(`/exhibition/messages?vendor_id=${vendorId}`)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-chips font-medium text-brand transition-colors hover:bg-brand-subtle"
+                            >
+                              <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} />
+                              Message vendor
+                            </button>
+                          )
+                        })()}
                       </div>
                     </div>
 
@@ -267,6 +330,54 @@ function ExhibitionOrdersContent() {
                         <span>Receipt confirmed{o.member_confirmed_at ? ` · ${fmtDate(o.member_confirmed_at)}` : ''}</span>
                       </div>
                     )}
+
+                    {/* The comment, asked for right after the member confirms */}
+                    {o.order_id === reviewFor && !reviewed[o.order_id] && (
+                      <div className="border-b border-line bg-subtle/40 px-4 py-3">
+                        <p className="text-sm font-semibold text-fg">How was the exhibition?</p>
+                        <p className="text-chips text-muted">
+                          Your comment appears in “What people say” on the home page.
+                        </p>
+                        <div className="mt-2 flex items-center gap-1">
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <button
+                              key={n}
+                              type="button"
+                              onClick={() => setReviewRating(n)}
+                              aria-label={`${n} star${n === 1 ? '' : 's'}`}
+                              className="rounded p-0.5 text-warning-fg transition-transform hover:scale-110"
+                            >
+                              <Star
+                                className="h-5 w-5"
+                                strokeWidth={2}
+                                fill={n <= reviewRating ? 'currentColor' : 'none'}
+                              />
+                            </button>
+                          ))}
+                        </div>
+                        <textarea
+                          value={reviewText}
+                          onChange={(e) => setReviewText(e.target.value)}
+                          rows={3}
+                          maxLength={600}
+                          placeholder="Enter how the exhibition went for you — what you bought, how the stand treated you."
+                          className="mt-2 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-fg placeholder:text-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/30"
+                        />
+                        <div className="mt-2 flex flex-wrap justify-end gap-2">
+                          <Button variant="ghost" size="sm" onClick={() => setReviewFor('')} disabled={reviewBusy}>
+                            Maybe later
+                          </Button>
+                          <Button size="sm" onClick={() => submitReview(o)} loading={reviewBusy}>
+                            Post comment
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                    {reviewed[o.order_id] ? (
+                      <div className="border-b border-line bg-subtle/30 px-4 py-2.5 text-chips text-muted">
+                        Thank you — your comment is on the What people say section.
+                      </div>
+                    ) : null}
 
                     {/* Lines */}
                     <div className="divide-y divide-line-subtle">
