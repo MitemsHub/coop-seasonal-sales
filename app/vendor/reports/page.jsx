@@ -60,6 +60,8 @@ export default function VendorReportsPage() {
               status: o.status === 'Delivered' ? 'Confirmed' : o.status,
               payment: o.payment_option,
               member: o.member_name_snapshot || o.member_id,
+              member_id: o.member_id || '',
+              member_phone: o.member_phone || '',
               product: l.product_name || '',
               qty: Number(l.qty || 0),
               unit_price: Number(l.unit_price || l.final_price || 0),
@@ -141,6 +143,8 @@ export default function VendorReportsPage() {
             Order: `#${l.order_id}`,
             Date: l.created_at ? new Date(l.created_at).toLocaleDateString('en-GB') : '',
             Member: l.member,
+            'Member ID': l.member_id,
+            Phone: l.member_phone,
             Payment: l.payment,
             Item: l.product,
             Status: l.status,
@@ -240,34 +244,40 @@ export default function VendorReportsPage() {
 
     autoTable(doc, {
       startY: (doc.lastAutoTable?.finalY || 50) + 8,
-      head: [['Order', 'Date', 'Member', 'Payment method', 'Item', 'Status', 'Qty', 'Amount']],
+      head: [
+        ['Order', 'Date', 'Member', 'Member ID', 'Phone', 'Payment method', 'Item', 'Status', 'Qty', 'Amount'],
+      ],
       body: lines.length
         ? lines.map((l) => [
             `#${l.order_id}`,
             l.created_at ? new Date(l.created_at).toLocaleDateString('en-GB') : '—',
             l.member || '—',
+            l.member_id || '—',
+            l.member_phone || '—',
             l.payment || '—',
             l.product || '—',
             l.status || '—',
             l.qty,
             pdfMoney(l.amount),
           ])
-        : [['No order lines', '', '', '', '', '', '', '']],
+        : [['No order lines', '', '', '', '', '', '', '', '', '']],
       theme: 'striped',
       headStyles: { fillColor: brand, textColor: 255, fontSize: 9 },
       styles: { fontSize: 7.5, cellPadding: 1.8, overflow: 'linebreak' },
       columnStyles: {
-        0: { cellWidth: 24 },
-        1: { cellWidth: 20 },
-        2: { cellWidth: 32 },
-        3: { cellWidth: 24 },
+        0: { cellWidth: 22 },
+        1: { cellWidth: 18 },
+        2: { cellWidth: 30 },
+        3: { cellWidth: 22 },
+        4: { cellWidth: 22 },
         5: { cellWidth: 20 },
-        6: { halign: 'right', cellWidth: 14 },
-        7: { halign: 'right', cellWidth: 24 },
+        7: { cellWidth: 18 },
+        8: { halign: 'right', cellWidth: 12 },
+        9: { halign: 'right', cellWidth: 22 },
       },
-      foot: [['', '', '', '', '', 'Total revenue', '', pdfMoney(totalRevenue)]],
+      foot: [['', '', '', '', '', '', '', 'Total revenue', '', pdfMoney(totalRevenue)]],
       footStyles: { fillColor: [238, 243, 240], textColor: 25, fontStyle: 'bold', fontSize: 8 },
-      margin: { left: 14, right: 14 },
+      margin: { left: 10, right: 10 },
     })
 
     const pageCount = doc.internal.getNumberOfPages()
