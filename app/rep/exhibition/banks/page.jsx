@@ -29,7 +29,7 @@ function RepExhibitionBanksContent() {
   const [vendors, setVendors] = useState([])
   const [term, setTerm] = useState('')
   const [msg, setMsg] = useState(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
 
   const [modalOpen, setModalOpen] = useState(false)

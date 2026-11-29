@@ -27,6 +27,10 @@ export async function GET(request) {
     const cycleId = Math.trunc(Number(searchParams.get('cycle_id') || 0))
     const vendorId = Math.trunc(Number(searchParams.get('vendor_id') || 0))
     const status = String(searchParams.get('status') || '')
+    // Approval is a different axis from listed status: a draft product can be
+    // awaiting approval, and an approved one can be archived. The desk filters
+    // on it directly ("Awaiting approval") instead of scanning every status.
+    const approval = String(searchParams.get('approval') || '')
     const q = String(searchParams.get('q') || '').trim()
 
     const supabase = createClient()
@@ -58,6 +62,7 @@ export async function GET(request) {
         if (cycleId > 0) query = query.eq('cycle_id', cycleId)
         if (vendorId > 0) query = query.eq('vendor_id', vendorId)
         if (status && status !== 'all') query = query.eq('status', status)
+        if (['pending', 'approved', 'rejected'].includes(approval)) query = query.eq('approval_status', approval)
         if (q) query = query.or(`name.ilike.%${q}%,sku.ilike.%${q}%`)
         const res = await query
         if (res.error) {

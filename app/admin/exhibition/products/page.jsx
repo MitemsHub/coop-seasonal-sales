@@ -109,7 +109,10 @@ export default function ExhibitionProductsPage() {
       const params = new URLSearchParams()
       if (cycleFilter) params.set('cycle_id', cycleFilter)
       if (vendorFilter) params.set('vendor_id', vendorFilter)
-      if (statusFilter) params.set('status', statusFilter)
+      // "Awaiting approval" is an approval filter, not a listed status: sending
+      // it as ?status= would ask for a status called awaiting and return nothing.
+      if (statusFilter === 'awaiting') params.set('approval', 'pending')
+      else if (statusFilter) params.set('status', statusFilter)
       if (term.trim()) params.set('q', term.trim())
       const [p, c, v] = await Promise.all([
         fetch(`/api/admin/exhibition/products?${params}`, { cache: 'no-store' }).then((r) => r.json()),
@@ -837,8 +840,9 @@ export default function ExhibitionProductsPage() {
                 <option key={v.id} value={v.id}>{v.name}</option>
               ))}
             </Select>
-            <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-full lg:w-40">
+            <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-full lg:w-44">
               <option value="">All statuses</option>
+              <option value="awaiting">Awaiting approval</option>
               <option value="active">Active</option>
               <option value="draft">Draft</option>
               <option value="archived">Archived</option>
@@ -853,9 +857,11 @@ export default function ExhibitionProductsPage() {
           <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-fg">Catalogue at a glance</h2>
             <span className="text-chips text-muted">
-              {products.length
-                ? 'Counted across the products these filters show'
-                : 'No products in this view'}
+              {loading && !products.length
+                ? 'Counting the catalogue…'
+                : products.length
+                  ? 'Counted across the products these filters show'
+                  : 'No products in this view'}
             </span>
           </div>
           {statGroups.map((group, groupIndex) => (
@@ -938,8 +944,27 @@ export default function ExhibitionProductsPage() {
               </THead>
               <TBody>
                 {pageProducts.map((p) => (
-                  <TR key={p.id} className={selected.has(p.id) ? 'bg-brand-subtle/40' : ''}>
-                    <TD className="w-[1%]">
+                  <TR
+                    key={p.id}
+                    onClick={() => openEdit(p)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        openEdit(p)
+                      }
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    title={`Open ${p.name}`}
+                    className={`cursor-pointer transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${
+                      selected.has(p.id) ? 'bg-brand-subtle/40' : ''
+                    }`}
+                  >
+                    <TD
+                      className="w-[1%]"
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
                       <input
                         type="checkbox"
                         checked={selected.has(p.id)}
@@ -1027,7 +1052,15 @@ export default function ExhibitionProductsPage() {
                         )}
                       </div>
                     </TD>
-                    <TD className="w-[1%] whitespace-nowrap text-right">{productActionSelect(p)}</TD>
+                    {/* The row opens the product; the action select must not
+                        also open it, so its clicks stop here. */}
+                    <TD
+                      className="w-[1%] whitespace-nowrap text-right"
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      {productActionSelect(p)}
+                    </TD>
                   </TR>
                 ))}
               </TBody>
@@ -1037,12 +1070,25 @@ export default function ExhibitionProductsPage() {
             {/* Phones get cards; a seven-column table cannot stay readable. */}
             <div className="divide-y divide-line lg:hidden">
               {pageProducts.map((p) => (
-                <div key={`product-card-${p.id}`} className="p-4">
+                <div
+                  key={`product-card-${p.id}`}
+                  className="cursor-pointer p-4 transition-colors hover:bg-subtle"
+                  onClick={() => openEdit(p)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      openEdit(p)
+                    }
+                  }}
+                  role="button"
+                  tabIndex={0}
+                >
                   <div className="flex items-start gap-3">
                     <input
                       type="checkbox"
                       checked={selected.has(p.id)}
                       onChange={() => toggleSelected(p.id)}
+                      onClick={(e) => e.stopPropagation()}
                       aria-label={`Select ${p.name}`}
                       className="mt-1 h-4 w-4 shrink-0 rounded border-line accent-brand"
                     />
@@ -1110,7 +1156,13 @@ export default function ExhibitionProductsPage() {
                       <p className="font-semibold tabular-nums text-fg">{p.qty == null ? '∞' : Number(p.qty).toLocaleString()}</p>
                     </div>
                   </div>
-                  <div className="mt-3">{productActionSelect(p, 'h-10 w-full')}</div>
+                  <div
+                    className="mt-3"
+                    onClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => e.stopPropagation()}
+                  >
+                    {productActionSelect(p, 'h-10 w-full')}
+                  </div>
                 </div>
               ))}
             </div>

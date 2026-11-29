@@ -5,6 +5,7 @@
 // reach it, the minimum order and pickup instructions. Members see all of this
 // on the stand page.
 import { useEffect, useState } from 'react'
+import Skeleton from '../../components/ui/Skeleton'
 import { Image as ImageIcon, MapPin, Save } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import { thumbUrl } from '../../../lib/imageUrl'
@@ -61,7 +62,27 @@ export default function VendorStandPage() {
   }
 
   if (!form) {
-    return <div className="p-4 text-sm text-muted">{msg?.text || 'Loading your stand…'}</div>
+    // The form arrives in one request; a sentence of text where a page of
+    // fields will appear is a flash of nothing. The skeleton holds the shape.
+    return (
+      <div className="mx-auto max-w-3xl space-y-4 p-4">
+        <Skeleton className="h-8 w-48" />
+        <Skeleton className="h-4 w-72" />
+        {msg?.type === 'error' ? (
+          <div className="rounded-lg border border-danger-border bg-danger-bg/50 px-3 py-2 text-sm text-danger-fg">
+            {msg.text}
+          </div>
+        ) : null}
+        <div className="space-y-3 rounded-2xl border border-line bg-surface p-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="space-y-1.5">
+              <Skeleton className="h-3.5 w-28" />
+              <Skeleton className="h-10 w-full rounded-xl" />
+            </div>
+          ))}
+        </div>
+      </div>
+    )
   }
 
   return (

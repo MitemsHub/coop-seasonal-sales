@@ -39,7 +39,7 @@ function AdminExhibitionBanksContent() {
   const [cycleId, setCycleId] = useState('')
   const [term, setTerm] = useState('')
   const [msg, setMsg] = useState(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [page, setPage] = useState(1)
 
