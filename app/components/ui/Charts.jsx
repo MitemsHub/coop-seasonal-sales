@@ -141,6 +141,53 @@ export function BarChart({
 }
 
 /* ═══════════════════════════════════════════════════════════════════
+   HorizontalBarChart
+   Ranked bars, one row per name — the whole name and its value always fit,
+   which vertical bars in a half-width card cannot do for long vendor names.
+   ═══════════════════════════════════════════════════════════════════ */
+export function HorizontalBarChart({
+  data = [],
+  valueKey = 'value',
+  formatValue = (v) => v,
+  color = 'var(--chart-2)',
+  empty = 'No data yet',
+  className = '',
+}) {
+  const max = Math.max(1, ...data.map((d) => Number(d[valueKey]) || 0))
+
+  if (!data.length) return <ChartEmpty empty={empty} />
+
+  return (
+    <ol className={`space-y-2.5 ${className}`}>
+      {data.map((d, i) => {
+        const v = Number(d[valueKey]) || 0
+        return (
+          <li key={`${d.label}-${i}`} className="flex items-center gap-2.5">
+            <span className="w-4 shrink-0 text-right text-chips tabular-nums text-muted">{i + 1}</span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="truncate text-xs font-medium text-fg" title={d.label}>
+                  {d.label}
+                </span>
+                <span className="shrink-0 text-chips font-semibold tabular-nums text-fg">
+                  {formatValue(v)}
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-subtle">
+                <div
+                  className="h-full rounded-full transition-[width] duration-500 ease-out"
+                  style={{ width: `${(v / max) * 100}%`, backgroundColor: color }}
+                />
+              </div>
+            </div>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+/* ═══════════════════════════════════════════════════════════════════
    LineChart
    ═══════════════════════════════════════════════════════════════════ */
 export function LineChart({

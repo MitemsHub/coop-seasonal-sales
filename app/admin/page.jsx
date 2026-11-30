@@ -30,7 +30,7 @@ import Button from '../components/ui/Button'
 import { Table, THead, TBody, TR, TH, TD } from '../components/ui/Table'
 import Skeleton from '../components/ui/Skeleton'
 import CycleSelector from '../components/ui/CycleSelector'
-import { BarChart, LineChart, ChartEmpty } from '../components/ui/Charts'
+import { BarChart, LineChart, HorizontalBarChart, ChartEmpty } from '../components/ui/Charts'
 
 const naira = (v) =>
   new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 }).format(
@@ -484,7 +484,11 @@ function ExhibitionDashboard({ loading, data }) {
   const amounts = summary.amounts || {}
   // Top / bottom vendors — ranked by naira order value this cycle, mirroring
   // the food dashboard's branch performance charts.
-  const vendorsByValue = summary.vendors_by_value || []
+  // The summary returns { vendor_id, vendor_name, value }; the chart rows need
+  // a `label`, so map it here or every bar renders with a blank name.
+  const vendorsByValue = (summary.vendors_by_value || [])
+    .map((v) => ({ label: v.vendor_name || `Vendor #${v.vendor_id}`, value: Number(v.value || 0) }))
+    .sort((a, b) => b.value - a.value)
   const topVendors = vendorsByValue.slice(0, 10)
   const bottomVendors = [...vendorsByValue].reverse().slice(0, 10)
 
@@ -575,12 +579,7 @@ function ExhibitionDashboard({ loading, data }) {
             ) : topVendors.length === 0 ? (
               <ChartEmpty />
             ) : (
-              <BarChart
-                height={240}
-                data={topVendors}
-                series={[{ key: 'value', label: 'Order value', color: 'var(--chart-2)' }]}
-                formatValue={naira}
-              />
+              <HorizontalBarChart data={topVendors} formatValue={naira} color="var(--chart-2)" />
             )}
           </Card.Body>
         </Card>
@@ -596,12 +595,7 @@ function ExhibitionDashboard({ loading, data }) {
             ) : bottomVendors.length === 0 ? (
               <ChartEmpty />
             ) : (
-              <BarChart
-                height={240}
-                data={bottomVendors}
-                series={[{ key: 'value', label: 'Order value', color: 'var(--chart-4)' }]}
-                formatValue={naira}
-              />
+              <HorizontalBarChart data={bottomVendors} formatValue={naira} color="var(--chart-4)" />
             )}
           </Card.Body>
         </Card>

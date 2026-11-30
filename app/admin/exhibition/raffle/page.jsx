@@ -65,7 +65,11 @@ function lastName(member) {
 function SpinWheel({ pool, rotation, spinning }) {
   const n = pool.length
   const seg = n ? 360 / n : 360
-  const fontSize = Math.max(7, Math.min(12, 200 / Math.max(n, 1)))
+  // Names run along the radius, not along the arc: at 15+ slices a tangential
+  // label is wider than the slice itself and every name piles up on its
+  // neighbours, which is why only a handful used to be readable.
+  const fontSize = Math.max(6, Math.min(11, 165 / Math.max(n, 1)))
+  const maxChars = n > 24 ? 10 : n > 16 ? 13 : 16
 
   const arc = (i) => {
     const a0 = ((i * seg - 90) * Math.PI) / 180
@@ -107,23 +111,34 @@ function SpinWheel({ pool, rotation, spinning }) {
               </g>
             </>
           ) : (
-            pool.map((entry, i) => (
-              <g key={`${entry.member_id}-${i}`}>
-                <path d={arc(i)} fill={SLICE_COLORS[i % SLICE_COLORS.length]} stroke="#fff" strokeWidth="0.6" />
-                <g transform={`rotate(${(i + 0.5) * seg} 160 160)`}>
-                  <text
-                    x={244}
-                    y={164}
-                    textAnchor="middle"
-                    fill="#fff"
-                    fontSize={fontSize}
-                    fontWeight="600"
-                  >
-                    {lastName(entry).slice(0, n > 24 ? 10 : 16)}
-                  </text>
+            pool.map((entry, i) => {
+              // Slices start at 12 o'clock (-90°), so the label has to carry the
+              // same offset or the name lands in the neighbouring wedge and is
+              // painted over by it.
+              const mid = ((i + 0.5) * seg - 90 + 360) % 360
+              // Left half: flip the text 180° so it still reads left-to-right
+              // instead of upside down, and keep it ending at the rim.
+              const flipped = mid > 90 && mid < 270
+              return (
+                <g key={`${entry.member_id}-${i}`}>
+                  <path d={arc(i)} fill={SLICE_COLORS[i % SLICE_COLORS.length]} stroke="#fff" strokeWidth="0.6" />
+                  <g transform={`rotate(${mid} 160 160)`}>
+                    <text
+                      x={304}
+                      y={160}
+                      textAnchor={flipped ? 'start' : 'end'}
+                      dominantBaseline="middle"
+                      transform={flipped ? 'rotate(180 304 160)' : undefined}
+                      fill="#fff"
+                      fontSize={fontSize}
+                      fontWeight="600"
+                    >
+                      {lastName(entry).slice(0, maxChars)}
+                    </text>
+                  </g>
                 </g>
-              </g>
-            ))
+              )
+            })
           )}
           <circle cx="160" cy="160" r="24" fill="#fff" stroke="#d1d5db" strokeWidth="2" />
         </g>
