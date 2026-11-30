@@ -229,7 +229,13 @@ export async function GET(req) {
     // through exposure), decrements from base = 0 — the amount-based rule
     // that replaced the once-per-cycle "Facility has already been used"
     // guard. Mirrors create_food_order_atomic and lib/foodLoanMath.js.
-    const facility = facilityAvailable({ baseEligible, graceCap: graceLoanCap, cycleLoanUsed })
+    const facility = facilityAvailable({
+      baseEligible,
+      graceCap: graceLoanCap,
+      cycleLoanUsed,
+      savingsPower: rawLoanLimit,
+      outstandingLoans: outstandingLoansTotal,
+    })
     if (cycleLoanCap != null && cycleLoanCap > 0) {
       cycleLoanRemaining = Math.max(0, cycleLoanCap - cycleLoanUsed)
       const totalBorrowable = baseEligible + facility

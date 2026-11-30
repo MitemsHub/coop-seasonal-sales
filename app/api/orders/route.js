@@ -266,7 +266,13 @@ export async function POST(req) {
         const ceiling = Math.max(0, eligibleLoanMaxCap - cycleLoanTotal)
         // Facility pool is flat while base > 0 and decrements from base = 0
         // (amount-based rule — mirrors create_food_order_atomic / foodLoanMath).
-        const facilityPool = facilityAvailable({ baseEligible, graceCap: graceLoanMaxCap, cycleLoanUsed: cycleLoanTotal })
+        const facilityPool = facilityAvailable({
+          baseEligible,
+          graceCap: graceLoanMaxCap,
+          cycleLoanUsed: cycleLoanTotal,
+          savingsPower,
+          outstandingLoans: outstandingLoansTotal,
+        })
         const totalBorrowable = baseEligible + facilityPool
         loanEligible = Math.min(totalBorrowable, ceiling)
 
@@ -285,7 +291,13 @@ export async function POST(req) {
         // Member is eligible by savings, but admin hasn't set a cycle cap.
         // Use baseEligible + facility as the limit.
         // Facility pool is flat while base > 0 (matches the SQL function).
-        const facilityPool = facilityAvailable({ baseEligible, graceCap: graceLoanMaxCap, cycleLoanUsed: cycleLoanTotal })
+        const facilityPool = facilityAvailable({
+          baseEligible,
+          graceCap: graceLoanMaxCap,
+          cycleLoanUsed: cycleLoanTotal,
+          savingsPower,
+          outstandingLoans: outstandingLoansTotal,
+        })
         loanEligible = baseEligible + facilityPool
         if (capAmount > loanEligible) {
           return NextResponse.json(
@@ -305,7 +317,13 @@ export async function POST(req) {
         // already taken (amount-based rule — the old once-per-cycle
         // "Facility has already been used" guard is removed; exceeding the
         // pool is caught by the amount check below).
-        const graceRemaining = facilityAvailable({ baseEligible, graceCap: graceLoanMaxCap, cycleLoanUsed: cycleLoanTotal })
+        const graceRemaining = facilityAvailable({
+          baseEligible,
+          graceCap: graceLoanMaxCap,
+          cycleLoanUsed: cycleLoanTotal,
+          savingsPower,
+          outstandingLoans: outstandingLoansTotal,
+        })
         loanEligible = graceRemaining
         if (capAmount > graceRemaining) {
           return NextResponse.json(
