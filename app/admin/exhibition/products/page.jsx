@@ -566,6 +566,7 @@ export default function ExhibitionProductsPage() {
   const selectedRows = products.filter((p) => selected.has(p.id))
   const selectedPending = selectedRows.filter((p) => p.approval_status === 'pending').length
   const selectedApproved = selectedRows.filter((p) => p.approval_status === 'approved').length
+  const selectedRejected = selectedRows.filter((p) => p.approval_status === 'rejected').length
   const selectedNotArchived = selectedRows.filter((p) => p.status !== 'archived').length
   const selectedArchived = selectedRows.filter((p) => p.status === 'archived').length
   // Mixed selections: say how many rows the action will really touch.
@@ -599,8 +600,8 @@ export default function ExhibitionProductsPage() {
     })
 
   // Bulk actions cover everything selected, not just the visible page.
-  // Approve and unapprove use the bulk route (approve applies pending prices
-  // and notifies the stand's followers); archive, restore and delete reuse the
+  // Approve, unapprove and requeue use the bulk route (approve applies pending
+  // prices and notifies the stand's followers); archive, restore and delete reuse the
   // single-product route so its order guard still stops a product that is
   // already on an order.
   const runBulk = async (action) => {
@@ -612,6 +613,7 @@ export default function ExhibitionProductsPage() {
     const eligible = (p) => {
       if (action === 'approve') return p.approval_status === 'pending'
       if (action === 'unapprove') return p.approval_status === 'approved'
+      if (action === 'requeue') return p.approval_status === 'rejected'
       if (action === 'archive') return p.status !== 'archived'
       if (action === 'restore') return p.status === 'archived'
       return true
@@ -621,6 +623,7 @@ export default function ExhibitionProductsPage() {
     const labels = {
       approve: 'approved and published',
       unapprove: 'sent back to awaiting approval',
+      requeue: 'returned to awaiting approval',
       archive: 'archived',
       restore: 'restored',
       delete: 'deleted',
@@ -628,7 +631,9 @@ export default function ExhibitionProductsPage() {
     setBusy(true)
     setMsg(null)
     setBulkProgress({
-      label: { approve: 'Approving', unapprove: 'Unapproving', archive: 'Archiving', restore: 'Restoring', delete: 'Deleting' }[action] || 'Working',
+      label:
+        { approve: 'Approving', unapprove: 'Unapproving', requeue: 'Returning to the queue', archive: 'Archiving', restore: 'Restoring', delete: 'Deleting' }[action] ||
+        'Working',
       done: 0,
       total: ids.length,
     })
@@ -642,7 +647,7 @@ export default function ExhibitionProductsPage() {
       if (!failure) failure = text
     }
     try {
-      if (action === 'approve' || action === 'unapprove') {
+      if (action === 'approve' || action === 'unapprove' || action === 'requeue') {
         for (let i = 0; i < ids.length; i += 200) {
           const batch = ids.slice(i, i + 200)
           const res = await fetch('/api/admin/exhibition/products/bulk', {
@@ -656,18 +661,20 @@ export default function ExhibitionProductsPage() {
             noteFailure(json.error || 'Bulk approval failed')
             break
           }
-          for (const id of json.approved || json.unapproved || []) changed.add(Number(id))
+          // Only one of these keys comes back, depending on the action.
+          for (const id of json.approved || json.unapproved || json.requeued || []) changed.add(Number(id))
           // The route writes row by row and returns the rows it could not
           // touch in `failed` while still answering ok. Counting only
           // `approved` would report a partial approval as a clean success.
+          const doneLabel = { approve: 'approved', unapprove: 'unapproved', requeue: 'returned to the queue' }[action]
           for (const id of json.failed || []) {
-            noteFailure(`product #${id} could not be ${action === 'unapprove' ? 'unapproved' : 'approved'}`)
+            noteFailure(`product #${id} could not be ${doneLabel}`)
           }
           // A row that is not currently approved has no approval to withdraw;
           // the single-product route refuses it with a 409, so the bulk route
           // reports it as skipped rather than pretending it changed.
           for (const id of json.skipped || []) {
-            noteFailure(`product #${id} is not approved`)
+            noteFailure(`product #${id} is ${action === 'requeue' ? 'not rejected' : 'not approved'}`)
           }
           setBulkProgress((prev) => (prev ? { ...prev, done: changed.size } : prev))
         }
@@ -820,6 +827,15 @@ export default function ExhibitionProductsPage() {
           {selectedApproved > 0 && (
             <option value="unapprove">
               {mixedApproval ? `Unapprove the ${selectedApproved} approved` : 'Unapprove selected'}
+            </option>
+          )}
+          {/* The mirror of Unapprove: a rejection goes back to the queue so the
+              desk can approve it, over a whole filtered list at once. */}
+          {selectedRejected > 0 && (
+            <option value="requeue">
+              {selectedRows.length > selectedRejected
+                ? `Return the ${selectedRejected} rejected to the queue`
+                : 'Return to awaiting approval'}
             </option>
           )}
           {selectedNotArchived > 0 && <option value="archive">Archive selected</option>}

@@ -1,6 +1,6 @@
 // app/api/admin/exhibition/products/bulk/route.js
 // Bulk approval: one decision for a queue, not one POST per product.
-//   POST { action: 'approve'|'unapprove'|'reject', ids: [...], note?: string }
+//   POST { action: 'approve'|'unapprove'|'requeue'|'reject', ids: [...], note?: string }
 // Approving applies any pending price, publishes the product and tells the
 // stand's followers (first publish only). Every applied price change is written
 // to exhibition_price_history so a dispute has a record.
@@ -19,9 +19,9 @@ export async function POST(req) {
   try {
     const body = await req.json().catch(() => ({}))
     const action = String(body.action || '').toLowerCase()
-    if (action !== 'approve' && action !== 'unapprove' && action !== 'reject') {
+    if (action !== 'approve' && action !== 'unapprove' && action !== 'requeue' && action !== 'reject') {
       return NextResponse.json(
-        { ok: false, error: 'action must be approve, unapprove or reject' },
+        { ok: false, error: 'action must be approve, unapprove, requeue or reject' },
         { status: 400 }
       )
     }
@@ -71,6 +71,35 @@ export async function POST(req) {
       // failed land in `failed`, the same key the approve path uses.
       const failed = ids.filter((id) => !unapproved.includes(id) && !skipped.includes(id))
       return NextResponse.json({ ok: true, unapproved, skipped, failed })
+    }
+
+    // A rejected product goes back to the queue in one pass, because the desk
+    // works a whole filtered list of rejections rather than chasing rows one at
+    // a time. Only a row that is currently rejected can be returned — the
+    // single-product route answers 409 for anything else, and here those ids
+    // come back as `skipped`, so a mixed selection reports what it really did.
+    if (action === 'requeue') {
+      const requeued = []
+      const skipped = []
+      for (const row of rows || []) {
+        if (row.approval_status !== 'rejected') {
+          skipped.push(Number(row.id))
+          continue
+        }
+        const { error } = await supabase
+          .from('exhibition_products')
+          .update({
+            approval_status: 'pending',
+            approval_note: '',
+            approval_reviewed_at: now,
+            approval_requested_at: now,
+          })
+          .eq('id', row.id)
+        if (error) continue
+        requeued.push(Number(row.id))
+      }
+      const failed = ids.filter((id) => !requeued.includes(id) && !skipped.includes(id))
+      return NextResponse.json({ ok: true, requeued, skipped, failed })
     }
 
     if (action === 'reject') {
