@@ -68,6 +68,10 @@ export default function ExhibitionProductsPage() {
   const [term, setTerm] = useState(() => readUrlParam('q', ''))
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  // Live count for a bulk run (e.g. "Approving 91/92…"), shown in the selection
+  // bar above the table and the one under the pager so the desk can follow the
+  // work from wherever it clicked.
+  const [bulkProgress, setBulkProgress] = useState(null)
   const [msg, setMsg] = useState(null)
   const [modal, setModal] = useState(null) // 'create' | product object (edit)
   const [importOpen, setImportOpen] = useState(false)
@@ -156,15 +160,45 @@ export default function ExhibitionProductsPage() {
     return fetched
   }, [cycleFilter, vendorFilter, statusFilter, term])
 
+  // The first list request waits for the season. Loading the unfiltered
+  // catalogue and then reloading it with the active cycle showed the desk one
+  // set of figures that silently became another a moment later.
+  const initialResolvedRef = useRef(false)
+
   useEffect(() => {
+    if (!initialResolvedRef.current) return
     load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cycleFilter, vendorFilter, statusFilter])
 
   useEffect(() => {
-    const active = cycles.find((c) => c.status === 'active')
-    if (active) setCycleFilter((current) => current || String(active.id))
-  }, [cycles])
+    let cancelled = false
+    ;(async () => {
+      if (!cycleFilter) {
+        try {
+          const r = await fetch('/api/admin/exhibition/cycles', { cache: 'no-store' }).then((res) => res.json())
+          if (cancelled) return
+          if (r?.ok) {
+            const list = r.cycles || []
+            setCycles(list)
+            const active = list.find((c) => c.status === 'active')
+            if (active) {
+              initialResolvedRef.current = true
+              setCycleFilter(String(active.id))
+              return
+            }
+          }
+        } catch {}
+      }
+      if (cancelled) return
+      initialResolvedRef.current = true
+      load()
+    })()
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Shelves for the picker, per cycle. The endpoint creates the shop's shelves
   // for a cycle that has none, so this is never an empty select.
@@ -285,6 +319,7 @@ export default function ExhibitionProductsPage() {
     if (!ids.length) return
     setBusy(true)
     setMsg(null)
+    setBulkProgress({ label: 'Approving', done: 0, total: ids.length })
     const BATCH = 200
     const approvedIds = new Set()
     let failure = null
@@ -304,6 +339,7 @@ export default function ExhibitionProductsPage() {
           // The route reports rows it could not write separately; those stay
           // pending, so keep going with the next batch instead of losing it.
           for (const id of json.approved || []) approvedIds.add(Number(id))
+          setBulkProgress((prev) => (prev ? { ...prev, done: approvedIds.size } : prev))
         } catch (e) {
           failure = e.message || 'Bulk approval failed'
           break
@@ -335,6 +371,7 @@ export default function ExhibitionProductsPage() {
         })
       }
       setBusy(false)
+      setBulkProgress(null)
     }
   }
 
@@ -575,6 +612,11 @@ export default function ExhibitionProductsPage() {
     }
     setBusy(true)
     setMsg(null)
+    setBulkProgress({
+      label: { approve: 'Approving', unapprove: 'Unapproving', archive: 'Archiving', restore: 'Restoring', delete: 'Deleting' }[action] || 'Working',
+      done: 0,
+      total: ids.length,
+    })
     // Products this run actually changed. Whatever is missing at the end is
     // what still needs attention — derived from outcomes rather than counted
     // from responses, because a refused batch or a thrown request never
@@ -612,6 +654,7 @@ export default function ExhibitionProductsPage() {
           for (const id of json.skipped || []) {
             noteFailure(`product #${id} is not approved`)
           }
+          setBulkProgress((prev) => (prev ? { ...prev, done: changed.size } : prev))
         }
       } else {
         // Small batches: the per-product route is the one that owns the
@@ -637,6 +680,7 @@ export default function ExhibitionProductsPage() {
             if (error) noteFailure(error)
             else changed.add(Number(batch[index]))
           })
+          setBulkProgress((prev) => (prev ? { ...prev, done: changed.size } : prev))
         }
       }
     } catch (e) {
@@ -662,6 +706,7 @@ export default function ExhibitionProductsPage() {
         setMsg({ type: 'error', text: `Nothing was changed — ${failure}` })
       }
       setBusy(false)
+      setBulkProgress(null)
     }
   }
 
@@ -705,6 +750,15 @@ export default function ExhibitionProductsPage() {
   // top to choose an action. Defined once, rendered twice, never drifting.
   const selectionActions = (
     <>
+      {bulkProgress ? (
+        <span
+          role="status"
+          aria-live="polite"
+          className="rounded-full bg-brand-subtle px-2 py-0.5 text-xs font-semibold tabular-nums text-brand"
+        >
+          {bulkProgress.label} {bulkProgress.done.toLocaleString()}/{bulkProgress.total.toLocaleString()}…
+        </span>
+      ) : null}
       {selected.size > 0 && !allFilteredSelected && (
         <button
           type="button"
@@ -943,18 +997,14 @@ export default function ExhibitionProductsPage() {
                 </TR>
               </THead>
               <TBody>
+                {/* Each row is clickable for the mouse but is not a button: it
+                    holds a checkbox and an action select, and a button may not
+                    contain interactive controls. The product name is the
+                    keyboard control that opens the row. */}
                 {pageProducts.map((p) => (
                   <TR
                     key={p.id}
                     onClick={() => openEdit(p)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        openEdit(p)
-                      }
-                    }}
-                    role="button"
-                    tabIndex={0}
                     title={`Open ${p.name}`}
                     className={`cursor-pointer transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${
                       selected.has(p.id) ? 'bg-brand-subtle/40' : ''
@@ -986,7 +1036,17 @@ export default function ExhibitionProductsPage() {
                         <div className="min-w-0">
                           {/* Long catalog names wrap to two lines instead of
                               widening the table into a horizontal scroll. */}
-                          <div className="line-clamp-2 break-words font-medium text-fg" title={p.name}>{p.name}</div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              openEdit(p)
+                            }}
+                            className="line-clamp-2 break-words rounded text-left font-medium text-fg underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                            title={`Open ${p.name}`}
+                          >
+                            {p.name}
+                          </button>
                           <div className="truncate font-mono text-xs text-muted">{p.sku}</div>
                         </div>
                       </div>
@@ -1074,14 +1134,6 @@ export default function ExhibitionProductsPage() {
                   key={`product-card-${p.id}`}
                   className="cursor-pointer p-4 transition-colors hover:bg-subtle"
                   onClick={() => openEdit(p)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      openEdit(p)
-                    }
-                  }}
-                  role="button"
-                  tabIndex={0}
                 >
                   <div className="flex items-start gap-3">
                     <input
@@ -1101,7 +1153,16 @@ export default function ExhibitionProductsPage() {
                       </span>
                     )}
                     <div className="min-w-0 flex-1">
-                      <p className="break-words text-sm font-semibold text-fg">{p.name}</p>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          openEdit(p)
+                        }}
+                        className="break-words rounded text-left text-sm font-semibold text-fg underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                      >
+                        {p.name}
+                      </button>
                       <p className="font-mono text-xs text-muted">{p.sku}</p>
                       <div className="mt-1 flex flex-wrap gap-1.5">
                         <Badge tone={STATUS_STYLES[p.status] || 'neutral'} variant="subtle">{p.status}</Badge>
