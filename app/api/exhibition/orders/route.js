@@ -350,6 +350,13 @@ export async function POST(req) {
         return NextResponse.json({ ok: false, error: result?.error || 'Could not place the order.' }, { status: 400 })
       }
 
+      // A double-tapped checkout: the atomic function saw the first request's
+      // order under the member lock and returned it. Answer as success for the
+      // same order, and do not notify the desk a second time.
+      if (result.duplicate) {
+        return NextResponse.json({ ok: true, order_id: result.order_id, duplicate: true })
+      }
+
       // The admin desk approves next, so it is told the moment the order
       // exists — including orders raised by a counter invoice.
       await notifyOrderPending(supabase, [
