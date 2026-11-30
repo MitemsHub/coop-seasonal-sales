@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { ArrowRight, BarChart3, ChevronDown, ClipboardCheck, Landmark, LayoutDashboard, LogOut, Menu, MessageSquare, Package, PanelLeftClose, PanelLeftOpen, ShoppingBag, Store, X } from 'lucide-react'
 import DeskNotificationsToaster from '../components/DeskNotificationsToaster'
+import DeskNotificationBell from '../components/DeskNotificationBell'
 import Breadcrumbs from '../components/ui/Breadcrumbs'
 import { getTrail } from '@/lib/breadcrumbs'
 
@@ -352,11 +353,14 @@ export default function VendorLayout({ children }) {
             <div className="ml-1 hidden sm:block">
               <CycleTag />
             </div>
+            <div className="ml-auto">
+              <DeskNotificationBell audience="vendor" />
+            </div>
             <button
               type="button"
               onClick={doLogout}
               aria-label="Logout"
-              className="ml-auto inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-muted transition-colors hover:border-danger-border hover:text-danger-fg lg:hidden"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-muted transition-colors hover:border-danger-border hover:text-danger-fg lg:hidden"
             >
               <LogOut className="h-4 w-4" />
             </button>

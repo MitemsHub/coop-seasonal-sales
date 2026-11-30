@@ -12,6 +12,7 @@ import Breadcrumbs from '../components/ui/Breadcrumbs'
 import BreadcrumbHint from '../components/ui/BreadcrumbHint'
 import { getTrail } from '@/lib/breadcrumbs'
 import DeskNotificationsToaster from '../components/DeskNotificationsToaster'
+import DeskNotificationBell from '../components/DeskNotificationBell'
 import useFocusTrap, { useIsMobileView } from '../hooks/useFocusTrap'
 import {
   ArrowLeft,
@@ -766,6 +767,7 @@ export default function AdminLayout({ children }) {
             <div className="mr-1 hidden md:block">
               <CycleTag />
             </div>
+            <DeskNotificationBell audience="admin" />
             <ThemeToggle />
             <button
               type="button"
