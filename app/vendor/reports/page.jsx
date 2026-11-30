@@ -142,8 +142,10 @@ export default function VendorReportsPage() {
           rows: lines.map((l) => ({
             Order: `#${l.order_id}`,
             Date: l.created_at ? new Date(l.created_at).toLocaleDateString('en-GB') : '',
-            Member: l.member,
+            // Member ID first: the desk looks a line up by ID, then reads the
+            // name and the phone to reach the person.
             'Member ID': l.member_id,
+            Member: l.member,
             Phone: l.member_phone,
             Payment: l.payment,
             Item: l.product,
@@ -245,14 +247,14 @@ export default function VendorReportsPage() {
     autoTable(doc, {
       startY: (doc.lastAutoTable?.finalY || 50) + 8,
       head: [
-        ['Order', 'Date', 'Member', 'Member ID', 'Phone', 'Payment method', 'Item', 'Status', 'Qty', 'Amount'],
+        ['Order', 'Date', 'Member ID', 'Member', 'Phone', 'Payment method', 'Item', 'Status', 'Qty', 'Amount'],
       ],
       body: lines.length
         ? lines.map((l) => [
             `#${l.order_id}`,
             l.created_at ? new Date(l.created_at).toLocaleDateString('en-GB') : '—',
-            l.member || '—',
             l.member_id || '—',
+            l.member || '—',
             l.member_phone || '—',
             l.payment || '—',
             l.product || '—',
