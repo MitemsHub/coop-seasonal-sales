@@ -240,12 +240,7 @@ function FoodDashboard({ loading, data }) {
             ) : topBranches.length === 0 ? (
               <ChartEmpty />
             ) : (
-              <BarChart
-                height={240}
-                data={topBranches}
-                series={[{ key: 'value', label: 'Order value', color: 'var(--chart-2)' }]}
-                formatValue={(v) => naira(v)}
-              />
+              <HorizontalBarChart data={topBranches} formatValue={naira} color="var(--chart-2)" />
             )}
           </Card.Body>
         </Card>
@@ -261,12 +256,7 @@ function FoodDashboard({ loading, data }) {
             ) : bottomBranches.length === 0 ? (
               <ChartEmpty />
             ) : (
-              <BarChart
-                height={240}
-                data={bottomBranches}
-                series={[{ key: 'value', label: 'Order value', color: 'var(--chart-4)' }]}
-                formatValue={(v) => naira(v)}
-              />
+              <HorizontalBarChart data={bottomBranches} formatValue={naira} color="var(--chart-4)" />
             )}
           </Card.Body>
         </Card>
@@ -439,12 +429,7 @@ function RamDashboard({ loading, data }) {
             ) : topLocations.length === 0 ? (
               <ChartEmpty />
             ) : (
-              <BarChart
-                height={240}
-                data={topLocations}
-                series={[{ key: 'value', label: 'Order value', color: 'var(--chart-3)' }]}
-                formatValue={naira}
-              />
+              <HorizontalBarChart data={topLocations} formatValue={naira} color="var(--chart-3)" />
             )}
           </Card.Body>
         </Card>
@@ -460,12 +445,7 @@ function RamDashboard({ loading, data }) {
             ) : bottomLocations.length === 0 ? (
               <ChartEmpty />
             ) : (
-              <BarChart
-                height={240}
-                data={bottomLocations}
-                series={[{ key: 'value', label: 'Order value', color: 'var(--chart-4)' }]}
-                formatValue={naira}
-              />
+              <HorizontalBarChart data={bottomLocations} formatValue={naira} color="var(--chart-4)" />
             )}
           </Card.Body>
         </Card>
