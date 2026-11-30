@@ -24,6 +24,7 @@ export async function PATCH(request, { params }) {
     // ── Vendor approval ──────────────────────────────────────────────
     // approve: publish the product (and apply any pending price change).
     // reject:  clear the request; a live product keeps its approved price.
+    // requeue: a rejected product returns to awaiting approval.
     const approvalAction = String(body.approval_action || '').toLowerCase()
     if (approvalAction) {
       const { data: row } = await supabase
@@ -120,7 +121,35 @@ export async function PATCH(request, { params }) {
         return NextResponse.json({ ok: true, rejected: true })
       }
 
-      return NextResponse.json({ ok: false, error: 'approval_action must be approve, unapprove or reject' }, { status: 400 })
+      // requeue: a rejected product goes back to awaiting approval, so a
+      // rejection made in error — or one the vendor has since fixed — can be
+      // approved without deleting the product and making them upload it again.
+      // The waiting clock starts over, or the queue would report it as old work.
+      if (approvalAction === 'requeue') {
+        if (row.approval_status !== 'rejected') {
+          return NextResponse.json(
+            { ok: false, error: 'Only a rejected product can be returned to the approval queue.' },
+            { status: 409 }
+          )
+        }
+        const now = new Date().toISOString()
+        const { error } = await supabase
+          .from('exhibition_products')
+          .update({
+            approval_status: 'pending',
+            approval_note: '',
+            approval_reviewed_at: now,
+            approval_requested_at: now,
+          })
+          .eq('id', id)
+        if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
+        return NextResponse.json({ ok: true, requeued: true })
+      }
+
+      return NextResponse.json(
+        { ok: false, error: 'approval_action must be approve, unapprove, requeue or reject' },
+        { status: 400 }
+      )
     }
 
     const updates = {}

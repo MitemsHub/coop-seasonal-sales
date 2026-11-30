@@ -307,7 +307,9 @@ export default function ExhibitionProductsPage() {
           ? `"${p.name}" approved and published.`
           : action === 'unapprove'
             ? `"${p.name}" is back in the approval queue and off the shop.`
-            : `"${p.name}" rejected.`
+            : action === 'requeue'
+              ? `"${p.name}" is back in the approval queue.`
+              : `"${p.name}" rejected.`
       setMsg({ type: 'success', text: done })
     } catch (e) {
       setMsg({ type: 'error', text: e.message })
@@ -551,9 +553,10 @@ export default function ExhibitionProductsPage() {
   // ── Selection ───────────────────────────────────────────────────────────
   // One select-all checkbox in the bar above the table (the table header has
   // none, so there is a single control that also works on phones), plus
-  // "select all N" for the whole filtered list, so an admin can
-  // act on a subset (one vendor's shelf, or everything still pending) without
-  // working through the rows one at a time.
+  // "select all N" for the whole filtered list and "select all N with images"
+  // for the rows that already carry a photo, so an admin can act on a subset
+  // (one vendor's shelf, everything still pending, the photographed ones)
+  // without working through the rows one at a time.
   const pageIds = pageProducts.map((p) => p.id)
   const selectedIds = products.filter((p) => selected.has(p.id)).map((p) => p.id)
   // What the selection can actually be asked to do. Offering "Unapprove" over a
@@ -570,6 +573,12 @@ export default function ExhibitionProductsPage() {
   const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id))
   const somePageSelected = pageIds.some((id) => selected.has(id))
   const allFilteredSelected = products.length > 0 && products.every((p) => selected.has(p.id))
+  // The catalogue also has products with no photo yet (just imported, or the
+  // vendor has not uploaded one), so the desk can tick only the ones that have
+  // an image to work on — the same way the vendors desk can select "with email".
+  const productsWithImages = products.filter((p) => productImages(p).length > 0)
+  const allWithImagesSelected =
+    productsWithImages.length > 0 && productsWithImages.every((p) => selected.has(p.id))
 
   const toggleSelected = (id) =>
     setSelected((prev) => {
@@ -728,7 +737,9 @@ export default function ExhibitionProductsPage() {
         const action = e.target.value
         e.target.value = ''
         if (action === 'edit') openEdit(p)
-        if (action === 'approve' || action === 'unapprove' || action === 'reject') setApproval(p, action)
+        if (action === 'approve' || action === 'unapprove' || action === 'reject' || action === 'requeue') {
+          setApproval(p, action)
+        }
         if (action === 'archive') setStatus(p, 'archived')
         if (action === 'restore') setStatus(p, 'active')
         if (action === 'delete') { setConfirmTarget(p); setConfirmOpen(true) }
@@ -742,6 +753,9 @@ export default function ExhibitionProductsPage() {
           back, so the desk can fix the listing without deleting anything. */}
       {p.approval_status === 'approved' && <option value="unapprove">Unapprove</option>}
       {p.approval_status === 'pending' && <option value="reject">Reject</option>}
+      {/* A rejection is reversible: the product returns to the queue, where it
+          is the same waiting row an approval decision is made on. */}
+      {p.approval_status === 'rejected' && <option value="requeue">Return to awaiting approval</option>}
       {p.status === 'archived' ? (
         <option value="restore">Restore</option>
       ) : (
@@ -772,6 +786,16 @@ export default function ExhibitionProductsPage() {
           className="text-xs font-medium text-brand underline-offset-2 hover:underline"
         >
           Select all {products.length}
+        </button>
+      )}
+      {selected.size > 0 && productsWithImages.length > 0 && !allWithImagesSelected && (
+        <button
+          type="button"
+          onClick={() => setSelected(new Set(productsWithImages.map((p) => p.id)))}
+          title="Select every product in this filter that has at least one photo"
+          className="text-xs font-medium text-brand underline-offset-2 hover:underline"
+        >
+          Select all {productsWithImages.length} with images
         </button>
       )}
       {selected.size > 0 && (
