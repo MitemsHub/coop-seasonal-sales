@@ -1,5 +1,6 @@
-// scripts/apply-facility-excess-once.mjs
-// Applies migrations/exhibition-facility-excess-once.sql.
+// scripts/apply-exposure-facility.mjs
+// Applies migrations/zz-exhibition-exposure-facility.sql — the file that must
+// sort last, because every definition of the function is a CREATE OR REPLACE.
 //
 // The function decides every exhibition loan limit, so this script records the
 // definition it is replacing and then checks the new arithmetic against the
@@ -13,8 +14,8 @@
 //
 // Every published loanSpaceParts must also add back up to loanEligible.
 //
-//   node scripts/apply-facility-excess-once.mjs            # dry run
-//   node scripts/apply-facility-excess-once.mjs --apply    # write it
+//   node scripts/apply-exposure-facility.mjs            # dry run
+//   node scripts/apply-exposure-facility.mjs --apply    # write it
 import dotenv from 'dotenv'
 dotenv.config({ path: '.env.local' })
 import pg from 'pg'
@@ -115,9 +116,9 @@ fs.writeFileSync(backupPath, await readDef())
 console.log('backed up →', backupPath)
 
 if (APPLY) {
-  const sql = fs.readFileSync('migrations/exhibition-facility-excess-once.sql', 'utf8')
+  const sql = fs.readFileSync('migrations/zz-exhibition-exposure-facility.sql', 'utf8')
   await client.query(sql)
-  console.log('applied migrations/exhibition-facility-excess-once.sql')
+  console.log('applied migrations/zz-exhibition-exposure-facility.sql')
 } else {
   console.log('dry run — pass --apply to write')
 }

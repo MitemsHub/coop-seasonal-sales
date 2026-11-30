@@ -1,4 +1,20 @@
--- migrations/exhibition-facility-excess-once.sql
+-- migrations/zz-exhibition-exposure-facility.sql
+--
+-- ORDERING: this must be the last file that defines
+-- check_exhibition_exposure_atomic. Every definition of it is a CREATE OR
+-- REPLACE, so the last writer wins, and twelve files replace it. The newest of
+-- them by name — fix-exhibition-food-loan-principal.sql — predates the season
+-- grace pools, so a database built by applying this folder in name order used
+-- to finish on a definition older than the one the Checker runs. The `zz-`
+-- prefix is that ordering, not a version: any later change to this function
+-- belongs in a file that still sorts last.
+--
+-- The definition this replaces was never a migration: it was applied straight
+-- to the live database on top of exhibition-food-exposure-year.sql without
+-- being written down here. It is recorded verbatim in
+-- scripts/exposure-fn-backups/check_exhibition_exposure_atomic_PRE-excess-once-2026-11-30T11-18-16-516Z.sql,
+-- and the body below is that definition with the two corrections described
+-- next. Nothing else in it changed.
 --
 -- Two faults on the same card:
 --
