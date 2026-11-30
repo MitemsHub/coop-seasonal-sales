@@ -181,7 +181,7 @@ export async function POST(req) {
     // Member + phone
     const { data: member, error: mErr } = await supabase
       .from('members')
-      .select('member_id, full_name, category, savings, loans, global_limit, phone, branch_id, portal_enabled, branches:branch_id(code, name)')
+      .select('member_id, full_name, category, savings, loans, global_limit, phone, portal_enabled')
       .eq('member_id', memberId)
       .maybeSingle()
     if (mErr) {
@@ -203,10 +203,10 @@ export async function POST(req) {
       return NextResponse.json({ ok: false, error: 'Phone number must be exactly 11 digits. Update your phone before ordering.' }, { status: 400 })
     }
 
-    const branchId = Number(member.branch_id)
-    if (!Number.isFinite(branchId) || branchId <= 0) {
-      return NextResponse.json({ ok: false, error: 'Member has no branch assigned' }, { status: 400 })
-    }
+    // The DELIVERY branch decides what the member can buy and where they
+    // collect it — the branch on their member file does not. Members pick a
+    // location in the cart, so a file with no home branch must still be able
+    // to shop.
 
     // Delivery branch must exist
     const { data: deliveryBranch } = await supabase

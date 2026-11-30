@@ -317,7 +317,10 @@ export async function GET(request) {
           p_cycle_id: Number(cycle.id),
         })
         if (error) loanSpaceWarning = error.message || ''
-        else if (exposure?.ok) {
+        else if (exposure?.loanEligible != null) {
+          // `ok: false` here is the answer "nothing is left", not a failed
+          // read — the function hands back the figures it computed with that
+          // refusal, so an exhausted member reads ₦0 instead of a dash.
           loanSpaceLeft = Number(exposure.loanEligible || 0)
           // Everything already lent against this member: loans on file plus
           // this season's food and exhibition loan orders.
@@ -325,6 +328,7 @@ export async function GET(request) {
           // Returned by the function that computed the room, not rebuilt here:
           // one rule, one author.
           loanSpaceParts = Array.isArray(exposure.loanSpaceParts) ? exposure.loanSpaceParts : null
+          loanSpaceWarning = exposure.ok ? '' : exposure.error || ''
         } else loanSpaceWarning = exposure?.error || ''
       } catch (e) {
         loanSpaceWarning = e.message || ''
