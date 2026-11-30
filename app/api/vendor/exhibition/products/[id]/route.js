@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabaseServer'
 import { getVendorContext } from '../../../_session'
 import { cleanProductImages } from '@/lib/exhibitionProductImages'
 import { deleteBlockReason, orderLineBlockReason } from '@/lib/exhibitionProductDelete'
+import { STOCK_OUT_KIND } from '@/lib/stockOutAlerts'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -172,6 +173,20 @@ export async function PATCH(req, { params }) {
     }
     const { data, error } = saved
     if (error) return NextResponse.json({ error: error.message || 'Failed to update product' }, { status: 500 })
+
+    // Putting stock back answers the sold-out alert: clear the stand's unread
+    // alerts for this product so the popup and the bell stop asking for a
+    // quantity the vendor has just given.
+    if (patch.qty !== undefined && Number(patch.qty) > 0) {
+      await supabase
+        .from('notifications')
+        .update({ read_at: new Date().toISOString() })
+        .eq('audience', 'vendor')
+        .eq('audience_id', String(ctx.vendor_id))
+        .eq('kind', STOCK_OUT_KIND)
+        .is('read_at', null)
+        .like('href', `%restock=${id}`)
+    }
 
     // Every price edit is written down, so a dispute has a record of what was
     // asked for, when, and by whom. A discount-only change is noted on the

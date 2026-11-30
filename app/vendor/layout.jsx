@@ -7,6 +7,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { ArrowRight, BarChart3, ChevronDown, ClipboardCheck, Landmark, LayoutDashboard, LogOut, Menu, MessageSquare, Package, PanelLeftClose, PanelLeftOpen, ShoppingBag, Store, X } from 'lucide-react'
 import DeskNotificationsToaster from '../components/DeskNotificationsToaster'
 import DeskNotificationBell from '../components/DeskNotificationBell'
+import StockOutDialog from '../components/StockOutDialog'
 import Breadcrumbs from '../components/ui/Breadcrumbs'
 import { getTrail } from '@/lib/breadcrumbs'
 
@@ -402,6 +403,9 @@ export default function VendorLayout({ children }) {
           {/* The stand's own inbox: an approval, a confirmation, a thank-you
               for its attendance, or a member's message. */}
           <DeskNotificationsToaster audience="vendor" />
+          {/* Something on the stand sold out — offer the vendor the new
+              quantity, so a hidden item can go back on the shelf at once. */}
+          <StockOutDialog />
           <Suspense fallback={contentSkeleton}>{children}</Suspense>
         </main>
       </div>

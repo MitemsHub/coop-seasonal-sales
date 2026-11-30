@@ -20,6 +20,7 @@ import { createClient } from '@/lib/supabaseServer'
 import { csrfGuard } from '@/lib/csrf'
 import { validateMemberId, validateNumber, validatePaymentOption, validateSession } from '@/lib/validation'
 import { notifyOrderPending } from '@/lib/exhibitionOrderNotify'
+import { notifySoldOutForOrder } from '@/lib/stockOutAlerts'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -362,6 +363,10 @@ export async function POST(req) {
       await notifyOrderPending(supabase, [
         { order_id: result.order_id, member_id: memberId, total: Number(result.total || 0) },
       ])
+
+      // Anything this order took to zero is now sold out; tell its stand, and
+      // the vendor portal will offer them the new quantity.
+      await notifySoldOutForOrder(supabase, { orderNumber: result.order_id })
 
       return NextResponse.json({
         ok: true,

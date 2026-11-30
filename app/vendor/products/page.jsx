@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Package, Plus, Search, Trash2, Upload } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
 import Button from '../../components/ui/Button'
@@ -90,6 +90,10 @@ export default function VendorProductsPage() {
   const [selected, setSelected] = useState(new Set())
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false)
   const [bulkBusy, setBulkBusy] = useState(false)
+  // The product a sold-out notification sent the vendor to (?restock=<id>).
+  // Kept in state so the row can be highlighted, not just opened once.
+  const [restockId, setRestockId] = useState(null)
+  const restockHandled = useRef(false)
 
   const load = useCallback(async () => {
     const qs = new URLSearchParams()
@@ -105,6 +109,18 @@ export default function VendorProductsPage() {
     load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load])
+
+  // Read ?restock=<id> straight from the URL rather than useSearchParams: the
+  // page is statically rendered, and asking for search params there forces a
+  // Suspense boundary for a value that is only needed once, on the client.
+  useEffect(() => {
+    try {
+      const id = Number(new URLSearchParams(window.location.search).get('restock'))
+      if (Number.isFinite(id) && id > 0) setRestockId(id)
+    } catch {
+      // No URL access — the catalogue still loads normally.
+    }
+  }, [])
 
   // The shelves are read once; the API creates them for the vendor's cycle on
   // first call, so the picker is never an empty select.
@@ -395,6 +411,27 @@ export default function VendorProductsPage() {
     if (page > pageCount) setPage(pageCount)
   }, [page, pageCount])
 
+  // Land the vendor on the item that ran out: clear any filter that would hide
+  // it, turn to its page, and open its editor so the quantity can be given
+  // back without hunting through the catalogue first. Runs once per id —
+  // closing the dialog must not reopen it on the next render.
+  useEffect(() => {
+    if (!restockId || !products || restockHandled.current) return
+    const product = products.find((p) => Number(p.id) === restockId)
+    if (!product) return
+    restockHandled.current = true
+    setSearch((s) => (s ? '' : s))
+    setStatusFilter((f) => (f !== 'all' ? 'all' : f))
+    openEdit(product)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restockId, products])
+
+  useEffect(() => {
+    if (!restockId || !products) return
+    const index = filtered.findIndex((p) => Number(p.id) === restockId)
+    if (index >= 0) setPage(Math.floor(index / pageSize) + 1)
+  }, [restockId, products, filtered, pageSize])
+
   return (
     <div className="mx-auto max-w-5xl">
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -486,7 +523,12 @@ export default function VendorProductsPage() {
         <div className="rounded-2xl border border-line bg-surface">
           <div className="divide-y divide-line">
             {paged.map((p) => (
-              <div key={p.id} className={`flex flex-col gap-3 p-4 transition-colors sm:flex-row sm:items-center ${selected.has(p.id) ? 'bg-danger-bg/20' : ''}`}>
+              <div
+                key={p.id}
+                className={`flex flex-col gap-3 p-4 transition-colors sm:flex-row sm:items-center ${
+                  selected.has(p.id) ? 'bg-danger-bg/20' : ''
+                } ${restockId === p.id ? 'bg-warning-bg/40 ring-1 ring-inset ring-warning-border' : ''}`}
+              >
                 <div className="flex items-center gap-3 sm:shrink-0">
                   <input
                     type="checkbox"
