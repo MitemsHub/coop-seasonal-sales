@@ -6,6 +6,7 @@ import DraggableModal from '../../../components/DraggableModal'
 import ExportButton from '../../../components/ui/ExportButton'
 import Pagination from '../../../components/ui/Pagination'
 import { readUrlInt, readUrlParam, writeUrlState } from '../../../lib/urlState'
+import { readListSnapshot, writeListSnapshot } from '../../../lib/listCache'
 
 import { createManifestDoc, addManifestTable, sanitizePdfText } from '../../../lib/pdfExport'
 import { announceRepFoodStats } from '../../../lib/repFoodStatsSync'
@@ -15,7 +16,11 @@ import { CheckSquare, Inbox, RefreshCw, RotateCcw, Search, Send, Truck, XCircle,
 // Named export: the /admin/food/cancelled page re-renders this same list with
 // status="Cancelled" (one shared component, two routes).
 export function FoodOrdersAdminPageContent({ status = 'Pending' }) {
-  const [orders, setOrders] = useState([])
+  // A queue this tab has already shown keeps its rows while the page remounts,
+  // so switching Pending -> Posted never paints an empty table first.
+  const snapshotKey = `food-orders:${status}`
+  const snapshot = readListSnapshot(snapshotKey)
+  const [orders, setOrders] = useState(snapshot?.orders || [])
   const [branches, setBranches] = useState([])
   // Filters, page and row count come out of the URL first, so a reload, a Back
   // into this queue or a shared link opens the same rows.
@@ -24,7 +29,7 @@ export function FoodOrdersAdminPageContent({ status = 'Pending' }) {
   const [deliveryBranch, setDeliveryBranch] = useState(() => readUrlParam('branch', ''))
   const [memberCategory, setMemberCategory] = useState(() => readUrlParam('category', ''))
   const [msg, setMsg] = useState(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(!snapshot)
   const [pageSize, setPageSize] = useState(() => readUrlInt('size', 50))
   const [page, setPage] = useState(() => readUrlInt('page', 1))
   const [total, setTotal] = useState(0)
@@ -105,6 +110,7 @@ export function FoodOrdersAdminPageContent({ status = 'Pending' }) {
       if (!json.ok) throw new Error(json.error || 'Failed to load')
       const totalRows = Number(json.total || 0)
       setOrders(json.orders || [])
+      writeListSnapshot(snapshotKey, { orders: json.orders || [], total: totalRows })
       setPage(pageAt)
       setTotal(totalRows)
       setSummary(json.summary || null)
@@ -780,7 +786,7 @@ export function FoodOrdersAdminPageContent({ status = 'Pending' }) {
               </tr>
             </thead>
             <tbody>
-              {loading ? (
+              {loading && !orders.length ? (
                 Array.from({ length: 6 }).map((_, i) => (
                   <tr key={i} className="border-b border-line">
                     <td className="p-3"><div className="sakani-skeleton h-4 w-4 rounded" /></td>

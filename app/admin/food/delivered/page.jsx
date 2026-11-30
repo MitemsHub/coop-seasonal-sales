@@ -6,12 +6,16 @@ import DraggableModal from '../../../components/DraggableModal'
 import ExportButton from '../../../components/ui/ExportButton'
 import Pagination from '../../../components/ui/Pagination'
 import { readUrlInt, readUrlParam, writeUrlState } from '../../../lib/urlState'
+import { readListSnapshot, writeListSnapshot } from '../../../lib/listCache'
 import { createManifestDoc, addManifestTable, sanitizePdfText } from '../../../lib/pdfExport'
 import Button from '../../../components/ui/Button'
 import { CheckSquare, RefreshCw, RotateCcw, Search, Truck } from 'lucide-react'
 
 function DeliveredPageContent() {
-  const [orders, setOrders] = useState([])
+  // Keep this queue's rows from the last visit on screen while it reloads.
+  const snapshotKey = 'food-orders:Delivered'
+  const snapshot = readListSnapshot(snapshotKey)
+  const [orders, setOrders] = useState(snapshot?.orders || [])
   const [msg, setMsg] = useState(null)
   // Filters, page and row count come out of the URL first, so a reload, a Back
   // into this queue or a shared link opens the same rows.
@@ -21,7 +25,7 @@ function DeliveredPageContent() {
   const [page, setPage] = useState(() => readUrlInt('page', 1))
   const [total, setTotal] = useState(0)
   const [selected, setSelected] = useState(new Set())
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(!snapshot)
   const [rollingBack, setRollingBack] = useState(false)
   const [showModal, setShowModal] = useState(null)
   const [modalInput, setModalInput] = useState('')
@@ -62,6 +66,7 @@ function DeliveredPageContent() {
       if (!res.ok || !json.ok) throw new Error(json.error || 'Failed to load')
       const totalRows = Number(json.total || 0)
       setOrders(json.orders || [])
+      writeListSnapshot(snapshotKey, { orders: json.orders || [], total: totalRows })
       setPage(pageAt)
       setTotal(totalRows)
       setSelected(new Set())
@@ -448,7 +453,7 @@ function DeliveredPageContent() {
               </tr>
             </thead>
             <tbody>
-              {loading ? (
+              {loading && !orders.length ? (
                 Array.from({ length: 6 }).map((_, i) => (
                   <tr key={i} className="border-b border-line">
                     <td className="p-3"><div className="sakani-skeleton h-4 w-4 rounded" /></td>

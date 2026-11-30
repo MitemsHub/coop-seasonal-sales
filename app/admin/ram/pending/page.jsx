@@ -10,6 +10,7 @@ import { createManifestDoc, addManifestTable, sanitizePdfText } from '../../../l
 import Button from '../../../components/ui/Button'
 import Pagination from '../../../components/ui/Pagination'
 import { CheckCircle2, CheckSquare, Inbox, RefreshCw, RotateCcw, Search, XCircle } from 'lucide-react'
+import { readListSnapshot, writeListSnapshot } from '../../../lib/listCache'
 
 function safeJsonFactory() {
   return async (res, label) => {
@@ -35,7 +36,10 @@ const toastMotion = {
 // UI with a different status filter (importing a named export from a client
 // page — the dev-server warned when this was not exported).
 export function RamOrdersAdminPageContent({ status = 'Pending' }) {
-  const [orders, setOrders] = useState([])
+  // Coming back to this queue paints the rows it last held, then refreshes.
+  const snapshotKey = `ram-orders:${status}`
+  const snapshot = readListSnapshot(snapshotKey)
+  const [orders, setOrders] = useState(snapshot?.orders || [])
   const [totalCount, setTotalCount] = useState(0)
   const [locations, setLocations] = useState([])
   const [term, setTerm] = useState('')
@@ -43,7 +47,7 @@ export function RamOrdersAdminPageContent({ status = 'Pending' }) {
   const [memberGrade, setMemberGrade] = useState('')
   const [locationId, setLocationId] = useState('')
   const [msg, setMsg] = useState(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(!snapshot)
   const [selected, setSelected] = useState(new Set())
   const [pageSize, setPageSize] = useState(50)
   const [page, setPage] = useState(1)
@@ -88,6 +92,7 @@ export function RamOrdersAdminPageContent({ status = 'Pending' }) {
       if (!res.ok || !json?.ok) throw new Error(json?.error || 'Failed to load')
       const rows = json.orders || []
       setOrders(rows)
+      writeListSnapshot(snapshotKey, { orders: rows, total: Number(json?.meta?.total_count ?? rows.length) })
       setTotalCount(Number(json?.meta?.total_count ?? rows.length))
       setSelected(new Set())
     } catch (e) {
@@ -725,7 +730,7 @@ export function RamOrdersAdminPageContent({ status = 'Pending' }) {
               </tr>
             </thead>
             <motion.tbody layout>
-              {loading && (
+              {loading && !orders.length && (
                 <>
                   {Array.from({ length: 6 }).map((_, i) => (
                     <tr key={`sk-${i}`} className="border-b border-line">
@@ -761,7 +766,7 @@ export function RamOrdersAdminPageContent({ status = 'Pending' }) {
               )}
 
               <AnimatePresence initial={false}>
-                {!loading &&
+                {(!loading || orders.length > 0) &&
                   pagedOrders.map((o) => (
                     <motion.tr
                       key={o.id}

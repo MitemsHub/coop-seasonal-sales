@@ -6,6 +6,7 @@
 // Cancelled orders can be restored.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
 import { CheckCircle2, Clock, Inbox, PackageCheck, Plus, RefreshCw, RotateCcw, Search, XCircle } from 'lucide-react'
 import CounterInvoiceModal from '../../components/CounterInvoiceModal'
@@ -13,6 +14,7 @@ import ExportButton from '../../components/ui/ExportButton'
 import Pagination from '../../components/ui/Pagination'
 import DraggableModal from '../../components/DraggableModal'
 import OrderItemsView from './order-items'
+import { readListSnapshot, writeListSnapshot } from '../../lib/listCache'
 
 import { createManifestDoc, addManifestTable, sanitizePdfText } from '../../lib/pdfExport'
 
@@ -38,8 +40,14 @@ function fmtDate(iso) {
 }
 
 export default function ExhibitionOrdersContent({ status = 'Pending' }) {
-  const [orders, setOrders] = useState([])
-  const [totalCount, setTotalCount] = useState(0)
+  const router = useRouter()
+  // Switching between the four queues mounts this component again. Paint the
+  // rows this queue showed a moment ago instead of the empty state and a
+  // skeleton, then let the request below refresh them.
+  const snapshotKey = `exhibition-orders:${status}`
+  const snapshot = readListSnapshot(snapshotKey)
+  const [orders, setOrders] = useState(snapshot?.orders || [])
+  const [totalCount, setTotalCount] = useState(snapshot?.total || 0)
   const [statusCounts, setStatusCounts] = useState(null)
   const [cycles, setCycles] = useState([])
   const [cycleFilter, setCycleFilter] = useState('')
@@ -115,6 +123,7 @@ export default function ExhibitionOrdersContent({ status = 'Pending' }) {
         const rows = json.orders || []
         setOrders(rows)
         setTotalCount(Number(json.total ?? rows.length))
+        writeListSnapshot(snapshotKey, { orders: rows, total: Number(json.total ?? rows.length) })
         setSelected(new Set())
       } catch (e) {
         if (e?.name !== 'AbortError') setMsg({ type: 'error', text: e?.message || 'Failed to load' })
@@ -141,19 +150,30 @@ export default function ExhibitionOrdersContent({ status = 'Pending' }) {
           if (active) {
             cycleDefaultedRef.current = true
             setCycleFilter(String(active.id))
-            fetchOrders({ page: 1, cycle: String(active.id) })
+            // The caller sends this back with its one order request, so the
+            // first view is already the current season's queue.
+            return String(active.id)
           }
         }
       }
     } catch {
       setCycles([])
     }
-  }, [safeJson, fetchOrders])
+    return ''
+  }, [safeJson])
 
   useEffect(() => {
-    fetchCycles()
-    fetchOrders({ page: 1 })
+    let cancelled = false
+    ;(async () => {
+      // One order request for the first paint. This used to fetch the whole
+      // ledger and then refetch it with the active cycle, so the desk saw
+      // skeleton -> empty (or last season's rows) -> the real queue.
+      const cycleId = await fetchCycles()
+      if (cancelled) return
+      fetchOrders({ page: 1, cycle: cycleId || cycleFilterRef.current || '' })
+    })()
     return () => {
+      cancelled = true
       if (fetchCtl.current) fetchCtl.current.abort()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -553,6 +573,8 @@ export default function ExhibitionOrdersContent({ status = 'Pending' }) {
             <Link
               key={key}
               href={`/admin/exhibition/${key.toLowerCase()}`}
+              onMouseEnter={() => router.prefetch(`/admin/exhibition/${key.toLowerCase()}`)}
+              onFocus={() => router.prefetch(`/admin/exhibition/${key.toLowerCase()}`)}
               className={[
                 'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors duration-150',
                 active
@@ -830,7 +852,7 @@ export default function ExhibitionOrdersContent({ status = 'Pending' }) {
               </tr>
             </thead>
             <motion.tbody layout>
-              {loading && (
+              {loading && !orders.length && (
                 <>
                   {Array.from({ length: 6 }).map((_, i) => (
                     <tr key={`sk-${i}`} className="border-b border-line">
@@ -963,7 +985,7 @@ export default function ExhibitionOrdersContent({ status = 'Pending' }) {
         {/* Below lg the sidebar is an off-canvas drawer and nine columns cannot
             fit; the order cards carry the same details and actions instead. */}
         <div className="divide-y divide-line lg:hidden">
-          {loading &&
+          {loading && !orders.length &&
             Array.from({ length: 4 }).map((_, i) => (
               <div key={`card-sk-${i}`} className="space-y-2 p-4">
                 <div className="sakani-skeleton h-5 w-28 rounded" />

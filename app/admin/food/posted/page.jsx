@@ -7,6 +7,7 @@ import DraggableModal from '../../../components/DraggableModal'
 import ExportButton from '../../../components/ui/ExportButton'
 import Pagination from '../../../components/ui/Pagination'
 import { readUrlInt, readUrlParam, writeUrlState } from '../../../lib/urlState'
+import { readListSnapshot, writeListSnapshot } from '../../../lib/listCache'
 
 import { createManifestDoc, addManifestTable, sanitizePdfText } from '../../../lib/pdfExport'
 import { announceRepFoodStats } from '../../../lib/repFoodStatsSync'
@@ -14,14 +15,18 @@ import Button from '../../../components/ui/Button'
 import { CheckSquare, Inbox, RefreshCw, RotateCcw, Search, Truck, Zap } from 'lucide-react'
 
 function PostedAdminPageContent() {
-  const [orders, setOrders] = useState([])
+  // Rows this queue showed before the tab switch stay on screen until the
+  // refresh lands, instead of an empty table and a skeleton.
+  const snapshotKey = 'food-orders:Posted'
+  const snapshot = readListSnapshot(snapshotKey)
+  const [orders, setOrders] = useState(snapshot?.orders || [])
   const [msg, setMsg] = useState(null)
   // Filters, page and row count come out of the URL first, so a reload, a Back
   // into this queue or a shared link opens the same rows.
   const [term, setTerm] = useState(() => readUrlParam('q', ''))
   const [payment, setPayment] = useState(() => readUrlParam('payment', ''))
   const [selected, setSelected] = useState(new Set())
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(!snapshot)
   const [pageSize, setPageSize] = useState(() => readUrlInt('size', 50))
   const [page, setPage] = useState(() => readUrlInt('page', 1))
   const [total, setTotal] = useState(0)
@@ -61,6 +66,7 @@ function PostedAdminPageContent() {
       if (!json.ok) throw new Error(json.error || 'Failed')
       const totalRows = Number(json.total || 0)
       setOrders(json.orders || [])
+      writeListSnapshot(snapshotKey, { orders: json.orders || [], total: totalRows })
       setPage(pageAt)
       setTotal(totalRows)
       setSummary(json.summary || null)
@@ -569,7 +575,7 @@ function PostedAdminPageContent() {
               </tr>
             </thead>
             <tbody>
-              {loading ? (
+              {loading && !orders.length ? (
                 Array.from({ length: 6 }).map((_, i) => (
                   <tr key={i} className="border-b border-line">
                     <td className="p-3"><div className="sakani-skeleton h-4 w-4 rounded" /></td>
