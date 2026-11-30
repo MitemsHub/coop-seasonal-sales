@@ -35,6 +35,12 @@ const naira = (v) =>
 
 const STATUS_STYLES = { active: 'success', draft: 'neutral', archived: 'neutral' }
 
+// The status dropdown covers two axes: the shelf (active / draft / archived)
+// and the approval decision (awaiting / rejected). The latter travel as
+// ?approval= with the database's words, since no shelf status is called
+// "awaiting" or "rejected".
+const APPROVAL_FILTERS = { awaiting: 'pending', rejected: 'rejected' }
+
 // Colour of the number in each "catalogue at a glance" tile.
 const TILE_TONE = {
   fg: 'text-fg',
@@ -115,7 +121,7 @@ export default function ExhibitionProductsPage() {
       if (vendorFilter) params.set('vendor_id', vendorFilter)
       // "Awaiting approval" is an approval filter, not a listed status: sending
       // it as ?status= would ask for a status called awaiting and return nothing.
-      if (statusFilter === 'awaiting') params.set('approval', 'pending')
+      if (APPROVAL_FILTERS[statusFilter]) params.set('approval', APPROVAL_FILTERS[statusFilter])
       else if (statusFilter) params.set('status', statusFilter)
       if (term.trim()) params.set('q', term.trim())
       const [p, c, v] = await Promise.all([
@@ -897,6 +903,7 @@ export default function ExhibitionProductsPage() {
             <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-full lg:w-44">
               <option value="">All statuses</option>
               <option value="awaiting">Awaiting approval</option>
+              <option value="rejected">Rejected</option>
               <option value="active">Active</option>
               <option value="draft">Draft</option>
               <option value="archived">Archived</option>
