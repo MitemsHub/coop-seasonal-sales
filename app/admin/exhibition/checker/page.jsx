@@ -73,13 +73,22 @@ function orderHref(o) {
 // The Available Loan Facility's composition, written once and used by the
 // Member position card and the closing-balance card. The function returns the
 // parts; this only prints them, so the two cards cannot drift apart.
-function FacilityNote({ parts, warning }) {
+function FacilityNote({ parts, warning, globalLimit }) {
   if (!parts.length) return warning || 'Remaining for this season'
+  // The Grade card prints the global limit already. When the facility starts
+  // from that same ceiling, name it instead of printing the figure a second
+  // time on the same row; the deductions below still reconcile to the total
+  // (cap − what is already lent).
+  const capIsGlobal =
+    /global limit/i.test(String(parts[0].label || '')) &&
+    Math.abs(Number(parts[0].amount || 0) - Number(globalLimit || 0)) < 1
+  const shown = capIsGlobal ? parts.slice(1) : parts
   return (
     <span className="block">
-      {parts.map((p, i) => (
+      {capIsGlobal ? <span className="block">Against the global limit</span> : null}
+      {shown.map((p, i) => (
         <span key={`${p.label}-${i}`} className="block">
-          {i > 0 ? (p.op === '-' ? '− ' : '+ ') : ''}
+          {i > 0 || capIsGlobal ? (p.op === '-' ? '− ' : '+ ') : ''}
           {p.label} {naira(p.amount)}
         </span>
       ))}
@@ -205,22 +214,32 @@ export default function ExhibitionCheckerPage() {
 
   // Arriving from an approvals row: the member ID is already in the URL, so
   // open the check straight away instead of asking the officer to retype it.
+  //
+  // The ID is remembered for the session before the address bar is cleaned.
+  // Cleaning the URL makes Next re-render this route, and a re-render must find
+  // the same member instead of the empty form — that regression is why clicking
+  // a member from the pending queue stopped opening them.
+  const URL_CLEANED_KEY = 'exhCheckerMember'
   useEffect(() => {
     let requested = ''
     try {
       requested = new URLSearchParams(window.location.search).get('member_id') || ''
     } catch {}
-    const id = requested.trim().toUpperCase()
-    if (id) {
-      setMemberId(id)
-      check(id)
-      // The member is already open; leave their ID out of the address bar so
-      // it is not in screenshots, chat messages or the browser history. A
-      // reload starts from the empty form rather than carrying it.
+    let id = requested.trim().toUpperCase()
+    if (!id) {
       try {
-        window.history.replaceState({}, '', window.location.pathname)
+        id = String(window.sessionStorage.getItem(URL_CLEANED_KEY) || '').trim().toUpperCase()
       } catch {}
     }
+    if (!id) return
+    setMemberId(id)
+    check(id)
+    try {
+      window.sessionStorage.setItem(URL_CLEANED_KEY, id)
+      // Leave their ID out of the address bar so it is not in screenshots, chat
+      // messages or the browser history.
+      if (requested) window.history.replaceState({}, '', window.location.pathname)
+    } catch {}
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -426,7 +445,13 @@ export default function ExhibitionCheckerPage() {
                 <Stat
                   label="Available Loan Facility"
                   value={summary.loan_space_left == null ? '—' : naira(summary.loan_space_left)}
-                  note={<FacilityNote parts={loanParts} warning={summary.loan_space_warning} />}
+                  note={
+                    <FacilityNote
+                      parts={loanParts}
+                      warning={summary.loan_space_warning}
+                      globalLimit={summary.global_limit}
+                    />
+                  }
                 />
               </div>
             </div>
@@ -493,7 +518,13 @@ export default function ExhibitionCheckerPage() {
                 <Stat
                   label="Available Loan Facility"
                   value={summary.loan_space_left == null ? '—' : naira(summary.loan_space_left)}
-                  note={<FacilityNote parts={loanParts} warning={summary.loan_space_warning} />}
+                  note={
+                    <FacilityNote
+                      parts={loanParts}
+                      warning={summary.loan_space_warning}
+                      globalLimit={summary.global_limit}
+                    />
+                  }
                 />
               </div>
               <p className="text-xs text-muted">
