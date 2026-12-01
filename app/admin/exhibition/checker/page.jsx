@@ -512,12 +512,28 @@ export default function ExhibitionCheckerPage() {
                     </span>
                   }
                 />
-                <Stat label="Paid from savings" value={naira(summary.savings_spent)} />
+                {/* What is left of savings rides in this card: the two figures
+                    read as one sum, and the half below is the point of them. */}
                 <Stat
-                  label="Savings balance left"
-                  value={naira(savingsBalance)}
-                  tone={savingsBalance < 0 ? 'text-danger-fg' : 'text-success-fg'}
-                  note={`${naira(summary.savings)} − ${naira(summary.savings_spent)}`}
+                  label="Paid from savings"
+                  value={naira(summary.savings_spent)}
+                  note={
+                    <span className="block text-[11px] sm:text-xs">
+                      <span className="block whitespace-nowrap">
+                        Savings left{' '}
+                        <span
+                          className={
+                            savingsBalance < 0 ? 'font-semibold text-danger-fg' : 'font-semibold text-success-fg'
+                          }
+                        >
+                          {naira(savingsBalance)}
+                        </span>
+                      </span>
+                      <span className="block whitespace-nowrap">
+                        {naira(summary.savings)} − {naira(summary.savings_spent)}
+                      </span>
+                    </span>
+                  }
                 />
                 <Stat
                   label="Available Loan Facility"
@@ -530,17 +546,11 @@ export default function ExhibitionCheckerPage() {
                     />
                   }
                 />
-                {/* Under the savings card itself, not beside it. The four cards
-                    above keep the widths they had; this one drops to the row
-                    below in the third column, which is the savings column. On a
-                    phone the wrapping grid puts it under the same card. */}
-                <div className="lg:col-start-3">
-                  <Stat
-                    label="50% to use"
-                    value={naira(savingsHalfToUse)}
-                    note="Half the savings balance left"
-                  />
-                </div>
+                <Stat
+                  label="50% to use"
+                  value={naira(savingsHalfToUse)}
+                  note="Half the savings balance left"
+                />
               </div>
               <p className="text-xs text-muted">
                 Cancelled orders are left out of every line: they were never purchases, so the
