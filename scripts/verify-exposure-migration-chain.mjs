@@ -18,7 +18,7 @@ import path from 'node:path'
 import dotenv from 'dotenv'
 dotenv.config({ path: '.env.local' })
 
-const FINAL = 'zz-exhibition-exposure-facility.sql'
+const FINAL = 'zzz-loan-residue-tolerance.sql'
 const START = /CREATE OR REPLACE FUNCTION (?:public\.)?check_exhibition_exposure_atomic/i
 // Files are written with either `$function$` or a bare `$$`, and both close on
 // a line of their own — `AS $$` never matches, since it does not start the line.
@@ -77,6 +77,7 @@ if (!process.env.SUPABASE_DB_URL) {
       'finishes on the fixed pool arithmetic': chained.includes('v_pool_used := LEAST(v_cycle_loan_total, GREATEST(0, -v_space))'),
       'the grade pool subtracts only the excess': chained.includes('v_loan_eligible := GREATEST(0, v_grace - v_pool_used)'),
       'a refusal carries the figures': chained.includes("'loanEligible', GREATEST(0, v_loan_eligible)"),
+      'a sub-naira residue is not a loan': chained.includes('IF v_outstanding < 1 THEN'),
       'same definition as the one deployed': chained.replace(/\s+/g, ' ') === applied.replace(/\s+/g, ' '),
     }
     console.log('')
