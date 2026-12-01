@@ -114,8 +114,13 @@ export async function POST(req) {
     const memberSavings = Number(member.savings || 0);
     const globalLimit = Number(member.global_limit || 0);
 
-    // Any outstanding loan (core + exposure) blocks Savings
-    const outstandingLoansTotal = memberLoans + loanExposure;
+    // Any outstanding loan (core + exposure) blocks Savings. A residue under
+    // one naira is interest rounding — it reads ₦0 everywhere — so it is not a
+    // loan. Same sub-₦1 clamp as migrations/zzz-loan-residue-tolerance.sql;
+    // without it a member with ₦0.06 on file is refused savings here while the
+    // database would allow the same purchase.
+    const rawOutstanding = memberLoans + loanExposure;
+    const outstandingLoansTotal = rawOutstanding < 1 ? 0 : rawOutstanding;
 
     const savingsBase = 0.5 * memberSavings;
     const savingsEligible = outstandingLoansTotal > 0 ? 0 : Math.max(0, savingsBase - savingsExposure);

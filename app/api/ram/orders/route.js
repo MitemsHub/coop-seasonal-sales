@@ -222,7 +222,11 @@ async function calculateEligibilityForRam(supabase, memberId, memberSnapshot, un
   const loans = Number(memberSnapshot.loans || 0)
   const globalLimit = Number(memberSnapshot.global_limit || 0)
 
-  const outstandingLoansTotal = loans + loanExposure
+  // A residue under one naira is interest rounding, not a loan: it reads ₦0
+  // and must not zero the savings allowance. Matches the sub-₦1 clamp in
+  // migrations/zzz-loan-residue-tolerance.sql.
+  const rawOutstanding = loans + loanExposure
+  const outstandingLoansTotal = rawOutstanding < 1 ? 0 : rawOutstanding
 
   const savingsBase = 0.5 * savings
   const savingsEligible = outstandingLoansTotal > 0 ? 0 : Math.max(0, savingsBase - savingsExposure)
