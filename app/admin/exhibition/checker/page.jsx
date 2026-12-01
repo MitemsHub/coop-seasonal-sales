@@ -280,6 +280,10 @@ export default function ExhibitionCheckerPage() {
   const summary = data?.summary
   const days = data?.days || []
   const savingsBalance = Number(summary?.savings_balance || 0)
+  // What the member can still shop with out of savings, and the half of it the
+  // desk hands over at a time. A spent-out member reads ₦0, not a negative half
+  // that looks like a credit.
+  const savingsHalfToUse = Math.max(0, savingsBalance) / 2
   const loanParts = summary?.loan_space_parts || []
 
   return (
@@ -526,6 +530,17 @@ export default function ExhibitionCheckerPage() {
                     />
                   }
                 />
+                {/* Under the savings card itself, not beside it. The four cards
+                    above keep the widths they had; this one drops to the row
+                    below in the third column, which is the savings column. On a
+                    phone the wrapping grid puts it under the same card. */}
+                <div className="lg:col-start-3">
+                  <Stat
+                    label="50% to use"
+                    value={naira(savingsHalfToUse)}
+                    note="Half the savings balance left"
+                  />
+                </div>
               </div>
               <p className="text-xs text-muted">
                 Cancelled orders are left out of every line: they were never purchases, so the
