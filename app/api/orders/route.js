@@ -5,6 +5,7 @@ import { csrfGuard } from '@/lib/csrf'
 import { resolveMemberScope } from '@/lib/memberScope'
 import { getCrossModuleExposure } from '@/lib/crossModuleExposure'
 import { facilityAvailable } from '@/lib/foodLoanMath'
+import { memberLoanEligibility } from '@/lib/memberLoanEligibility'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -110,20 +111,8 @@ export async function POST(req) {
       cycleLoanTotal = sumAmt(cycleLoanRows)
     }
 
-    const memberLoans = Number(member.loans || 0);       // core loans
     const memberSavings = Number(member.savings || 0);
     const globalLimit = Number(member.global_limit || 0);
-
-    // Any outstanding loan (core + exposure) blocks Savings. A residue under
-    // one naira is interest rounding — it reads ₦0 everywhere — so it is not a
-    // loan. Same sub-₦1 clamp as migrations/zzz-loan-residue-tolerance.sql;
-    // without it a member with ₦0.06 on file is refused savings here while the
-    // database would allow the same purchase.
-    const rawOutstanding = memberLoans + loanExposure;
-    const outstandingLoansTotal = rawOutstanding < 1 ? 0 : rawOutstanding;
-
-    const savingsBase = 0.5 * memberSavings;
-    const savingsEligible = outstandingLoansTotal > 0 ? 0 : Math.max(0, savingsBase - savingsExposure);
 
     // Loan eligibility: compute base from savings, then cap at admin limit.
     // RETIREE RULE: retirees (category R) borrow at most their savings
@@ -134,8 +123,16 @@ export async function POST(req) {
     // off the ceiling — the order the atomic functions use. Capping afterwards
     // let a member with a large existing loan see the whole limit as free room.
     const savingsPower = isRetireeMember ? memberSavings : memberSavings * 5;
-    const ceiling = globalLimit > 0 ? Math.min(savingsPower, globalLimit) : savingsPower;
-    const baseEligible = Math.max(0, ceiling - outstandingLoansTotal);
+    // Savings room (50%, less Savings exposure, none while a loan is out) and
+    // the ceiling after what the member already owes — lib/memberLoanEligibility.js.
+    const { outstandingLoansTotal, savingsEligible, baseEligible } = memberLoanEligibility({
+      savings: memberSavings,
+      loans: member.loans,
+      loanExposure,
+      savingsExposure,
+      loanPower: savingsPower,
+      globalLimit,
+    });
     let loanEligible = baseEligible;  // will be capped by cycle limit below
 
     // Price lines from DELIVERY branch

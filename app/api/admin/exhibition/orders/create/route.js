@@ -10,6 +10,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
 import { logExhibitionAudit } from '@/lib/exhibitionAudit'
 import { validateSession } from '@/lib/validation'
+import { hasOutstandingLoan } from '@/lib/memberLoanEligibility'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -128,11 +129,9 @@ export async function POST(req) {
       return NextResponse.json({ ok: false, error: 'Member not found.' }, { status: 404 })
     }
     // A residue under one naira is interest rounding, not a loan: it reads ₦0
-    // and must not take Savings away. Same sub-₦1 clamp as
-    // migrations/zzz-loan-residue-tolerance.sql, which the atomic check below
-    // applies too.
-    const memberLoans = Number(member.loans || 0)
-    if (paymentOption === 'Savings' && memberLoans >= 1) {
+    // and must not take Savings away. The clamp lives in
+    // lib/memberLoanEligibility.js, and the atomic check below applies it too.
+    if (paymentOption === 'Savings' && hasOutstandingLoan(member.loans)) {
       return NextResponse.json(
         { ok: false, error: 'This member has an outstanding loan. Savings cannot be used — choose Loan.' },
         { status: 400 },

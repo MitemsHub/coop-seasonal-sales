@@ -8,6 +8,7 @@ import {
 } from '@/lib/validation'
 import { getCrossModuleExposure } from '@/lib/crossModuleExposure'
 import { resolveMemberScope } from '@/lib/memberScope'
+import { memberLoanEligibility } from '@/lib/memberLoanEligibility'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -222,31 +223,23 @@ async function calculateEligibilityForRam(supabase, memberId, memberSnapshot, un
   const loans = Number(memberSnapshot.loans || 0)
   const globalLimit = Number(memberSnapshot.global_limit || 0)
 
-  // A residue under one naira is interest rounding, not a loan: it reads ₦0
-  // and must not zero the savings allowance. Matches the sub-₦1 clamp in
-  // migrations/zzz-loan-residue-tolerance.sql.
-  const rawOutstanding = loans + loanExposure
-  const outstandingLoansTotal = rawOutstanding < 1 ? 0 : rawOutstanding
-
-  const savingsBase = 0.5 * savings
-  const savingsEligible = outstandingLoansTotal > 0 ? 0 : Math.max(0, savingsBase - savingsExposure)
-
   const isRetiree = isRetireeGrade(memberSnapshot.grade)
   const isPensioner = isPensionerGrade(memberSnapshot.grade)
-  let exceededLoanLimit = false
-  let loanEligible = 0
   const baseLimit = isRetiree ? savings : savings * 5
-  const effectiveLimit = globalLimit > 0 ? Math.min(baseLimit, globalLimit) : baseLimit
-  if (isRetiree) {
-    loanEligible = Math.max(0, effectiveLimit - outstandingLoansTotal)
-    exceededLoanLimit = loanEligible <= 0
-  } else if (isPensioner) {
-    loanEligible = Math.max(0, effectiveLimit - outstandingLoansTotal)
-    exceededLoanLimit = loanEligible <= 0
-  } else {
-    loanEligible = Math.max(0, effectiveLimit - outstandingLoansTotal)
-    exceededLoanLimit = loanEligible <= 0
-  }
+  // Savings room and the borrowing room after what the member already owes —
+  // lib/memberLoanEligibility.js, the one copy of this arithmetic.
+  const { outstandingLoansTotal, savingsEligible, baseEligible } = memberLoanEligibility({
+    savings,
+    loans,
+    loanExposure,
+    savingsExposure,
+    loanPower: baseLimit,
+    globalLimit,
+  })
+  // Pensioners and active staff share the savings × 5 rule, so only retirees
+  // differ — and they already differ through baseLimit.
+  const loanEligible = baseEligible
+  const exceededLoanLimit = loanEligible <= 0
 
   const ramStatuses = ['Pending', 'Approved']
   const { data: ramCheck, error: ramCheckErr } = await supabase.from('ram_orders').select('id').limit(1)

@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { getCrossModuleExposure } from '@/lib/crossModuleExposure'
 import { facilityAvailable } from '@/lib/foodLoanMath'
+import { memberLoanEligibility } from '@/lib/memberLoanEligibility'
 import { resolveMemberScope, normalizeMemberId } from '@/lib/memberScope'
 
 export const runtime = 'nodejs'
@@ -125,16 +126,6 @@ export async function GET(req) {
     const loans = Number(m.loans || 0)
     const globalLimit = Number(m.global_limit || 0)
 
-    // A residue under one naira is interest rounding, not a loan: it reads ₦0
-    // and must not zero the savings allowance. Matches the sub-₦1 clamp in
-    // migrations/zzz-loan-residue-tolerance.sql.
-    const rawOutstanding = loans + loanExposure
-    const outstandingLoansTotal = rawOutstanding < 1 ? 0 : rawOutstanding
-    
-    // Savings follows original rule (50% of savings) and does NOT include facility
-    const savingsBase = 0.5 * savings
-    const savingsEligible = outstandingLoansTotal > 0 ? 0 : Math.max(0, savingsBase - savingsExposure)
-
     // ── Member group from the category code ───────────────────────────
     // Categories are the single-letter codes: A = Active, P = Pensioner,
     // R = Retiree (E = Exhibition?).  Keep includes() fallbacks so any
@@ -151,8 +142,16 @@ export async function GET(req) {
     // RETIREE RULE: retirees (category R) may borrow at most their savings
     // balance — never 5× — mirroring the RAM module and the atomic SQL fn.
     const rawLoanLimit = group === 'retiree' ? savings : savings * 5
-    const effectiveLimit = globalLimit > 0 ? Math.min(rawLoanLimit, globalLimit) : rawLoanLimit
-    const baseEligible = Math.max(0, effectiveLimit - outstandingLoansTotal)
+    // Savings room (50%, less Savings exposure, none while a loan is out) and
+    // the ceiling after what the member already owes — lib/memberLoanEligibility.js.
+    const { outstandingLoansTotal, savingsEligible, baseEligible } = memberLoanEligibility({
+      savings,
+      loans,
+      loanExposure,
+      savingsExposure,
+      loanPower: rawLoanLimit,
+      globalLimit,
+    })
     let loanEligible = 0  // will be set after cycle cap is read
 
     // ── Cycle-level food loan cap enforcement ──────────────────────────

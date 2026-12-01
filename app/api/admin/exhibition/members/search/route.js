@@ -4,6 +4,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
 import { validateSession } from '@/lib/validation'
+import { hasOutstandingLoan } from '@/lib/memberLoanEligibility'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -37,10 +38,10 @@ export async function GET(req) {
         department: m.departments?.name || '',
         category: m.category || '',
         grade: m.grade || '',
-        // Sub-₦1 residue is interest rounding, not a loan (see
-        // migrations/zzz-loan-residue-tolerance.sql). Reporting it as a loan
-        // disables Savings in the counter-invoice form for a member who has none.
-        has_loan: Number(m.loans || 0) >= 1,
+        // Sub-₦1 residue is interest rounding, not a loan
+        // (lib/memberLoanEligibility.js). Reporting it as a loan disables
+        // Savings in the counter-invoice form for a member who has none.
+        has_loan: hasOutstandingLoan(m.loans),
       })),
     })
   } catch (e) {

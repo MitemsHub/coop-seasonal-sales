@@ -1,4 +1,11 @@
 -- Migration: Atomic order creation to prevent race conditions
+--
+-- NOTE (2026-12-01): both functions below are LIVE — /api/orders calls
+-- create_food_order_atomic and /api/ram/orders calls
+-- check_ram_exposure_atomic. Their savings checks read "outstanding > 0" and
+-- so treat a sub-₦1 interest residue as a loan; that is fixed for every live
+-- overload by migrations/zzz-atomic-order-loan-residue-tolerance.sql, which
+-- sorts last. Do not keep using this file's definitions as the current rule.
 -- These functions lock the member row, calculate exposure,
 -- check limits, and insert orders — all within a single transaction.
 -- These functions lock the member row, calculate cross-module exposure,
