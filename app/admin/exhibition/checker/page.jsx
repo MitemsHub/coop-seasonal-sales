@@ -536,6 +536,11 @@ export default function ExhibitionCheckerPage() {
                   }
                 />
                 <Stat
+                  label="50% to use"
+                  value={naira(savingsHalfToUse)}
+                  note="Half the savings balance left"
+                />
+                <Stat
                   label="Available Loan Facility"
                   value={summary.loan_space_left == null ? '—' : naira(summary.loan_space_left)}
                   note={
@@ -545,11 +550,6 @@ export default function ExhibitionCheckerPage() {
                       globalLimit={summary.global_limit}
                     />
                   }
-                />
-                <Stat
-                  label="50% to use"
-                  value={naira(savingsHalfToUse)}
-                  note="Half the savings balance left"
                 />
               </div>
               <p className="text-xs text-muted">
