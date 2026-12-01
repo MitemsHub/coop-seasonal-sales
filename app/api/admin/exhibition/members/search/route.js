@@ -37,7 +37,10 @@ export async function GET(req) {
         department: m.departments?.name || '',
         category: m.category || '',
         grade: m.grade || '',
-        has_loan: Number(m.loans || 0) > 0,
+        // Sub-₦1 residue is interest rounding, not a loan (see
+        // migrations/zzz-loan-residue-tolerance.sql). Reporting it as a loan
+        // disables Savings in the counter-invoice form for a member who has none.
+        has_loan: Number(m.loans || 0) >= 1,
       })),
     })
   } catch (e) {

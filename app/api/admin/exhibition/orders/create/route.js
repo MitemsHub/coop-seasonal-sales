@@ -127,7 +127,12 @@ export async function POST(req) {
     if (!member || member.portal_enabled === false) {
       return NextResponse.json({ ok: false, error: 'Member not found.' }, { status: 404 })
     }
-    if (paymentOption === 'Savings' && Number(member.loans || 0) > 0) {
+    // A residue under one naira is interest rounding, not a loan: it reads ₦0
+    // and must not take Savings away. Same sub-₦1 clamp as
+    // migrations/zzz-loan-residue-tolerance.sql, which the atomic check below
+    // applies too.
+    const memberLoans = Number(member.loans || 0)
+    if (paymentOption === 'Savings' && memberLoans >= 1) {
       return NextResponse.json(
         { ok: false, error: 'This member has an outstanding loan. Savings cannot be used — choose Loan.' },
         { status: 400 },
