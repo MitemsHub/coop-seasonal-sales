@@ -2,6 +2,16 @@
 -- Mirrors the fix applied to create_food_order_atomic in
 -- fix-atomic-order-cycle-cap-enforcement.sql.
 --
+-- ORDERING (2026-12-01): the check_ram_exposure_atomic defined here is the last
+-- definition of it, and it still reads "v_outstanding > 0", which treats a
+-- sub-naira interest residue as a loan. migrations/zzz-atomic-order-loan-
+-- residue-tolerance.sql sorts after this file and clamps every live definition,
+-- so a replay ends correct. The check_exhibition_exposure_atomic defined here is
+-- superseded by zzz-loan-residue-tolerance.sql on the same terms. Any later
+-- change to either function belongs in a file that sorts after those, or their
+-- fix is silently undone. lib/atomicMigrationOrder.test.js enforces that
+-- ordering for the food and RAM functions.
+--
 -- Exhibition: enforces exh_loan_eligible_amount_cap_* and exh_loan_grace_amount_cap_*
 -- from exhibition_cycles, plus the exh_loan_grace_used once-per-cycle rule.
 --

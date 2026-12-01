@@ -2,10 +2,16 @@
 --
 -- Charge the food facility pool only for borrowing above savings × 5.
 --
--- ORDERING: this must be the last file that defines create_food_order_atomic.
--- Every definition is a CREATE OR REPLACE, so the last writer wins; the `zz-`
--- prefix is that ordering, not a version. Any later change to this function
--- belongs in a file that still sorts last.
+-- ORDERING: this is the last file that DEFINES create_food_order_atomic, but
+-- not the last word on it. Every definition is a CREATE OR REPLACE, so the last
+-- writer wins; the `zz-` prefix is that ordering, not a version.
+--
+-- The savings check below still reads "v_outstanding > 0", which treats a
+-- sub-naira interest residue as a loan — the bug fixed in
+-- migrations/zzz-atomic-order-loan-residue-tolerance.sql. That file sorts after
+-- this one and clamps every live definition, so a replay ends correct; keep any
+-- further change to this function in a file that sorts after the clamp, or the
+-- clamp is silently undone (lib/atomicMigrationOrder.test.js enforces this).
 --
 -- The pool used to be charged the season's WHOLE food borrowing as soon as
 -- savings × 5 ran out, even though part of that borrowing came out of the
