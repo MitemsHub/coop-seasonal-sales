@@ -8,6 +8,7 @@
 // opening the console in the morning must not replay yesterday's queue as a
 // wall of toasts — and the last seen id is kept per audience so a reload does
 // not repeat what was already shown.
+import { startVisiblePolling } from '@/lib/visiblePolling'
 import { useEffect, useRef } from 'react'
 import { useToast } from './ui/Toast'
 
@@ -61,16 +62,10 @@ export default function DeskNotificationsToaster({ audience }) {
       }
     }
 
-    load()
-    const timer = setInterval(load, POLL_MS)
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') load()
-    }
-    document.addEventListener('visibilitychange', onVisible)
+    const stopPolling = startVisiblePolling(load, POLL_MS)
     return () => {
       stopped = true
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisible)
+      stopPolling()
     }
   }, [audience, toast])
 

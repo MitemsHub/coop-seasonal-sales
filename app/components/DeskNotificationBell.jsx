@@ -8,6 +8,7 @@
 // This is the member bell's behaviour — unread count, a panel, mark-as-read —
 // wired to the desk endpoint, which decides who you are from your own session
 // cookie rather than from the audience we ask for.
+import { startVisiblePolling } from '@/lib/visiblePolling'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Bell, BellRing, CheckCheck, X } from 'lucide-react'
@@ -74,16 +75,7 @@ export default function DeskNotificationBell({ audience }) {
   useEffect(() => {
     setLoading(true)
     seenRef.current = null
-    load()
-    const timer = setInterval(load, POLL_MS)
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') load()
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisible)
-    }
+    return startVisiblePolling(load, POLL_MS)
   }, [load])
 
   useEffect(() => {

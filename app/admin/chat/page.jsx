@@ -6,6 +6,7 @@
 // Uses Supabase Realtime for instant message delivery.
 // Features: search, read/unread filter, pagination, file sharing, notifications.
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { startVisiblePolling } from '@/lib/visiblePolling'
 import Link from 'next/link'
 import { MessageCircle, Send, ArrowLeft, Paperclip, AlertCircle, Search, X, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
@@ -110,9 +111,6 @@ export default function AdminChatPage() {
 
   // ── Supabase Realtime: listen for new messages across all conversations ──
   useEffect(() => {
-    fetchConversations()
-    fetchUnreadCount()
-
     const supabase = createClient()
 
     // Subscribe to all new chat messages (for conversation list updates + unread badge)
@@ -152,26 +150,24 @@ export default function AdminChatPage() {
 
     channelRef.current = channel
 
-    // Fallback poll every 10 seconds for resilience
-    const t = setInterval(() => {
-      fetchConversations()
-      fetchUnreadCount()
-    }, 10000)
+    // Realtime delivers live updates; polling only recovers missed events.
+    const stopPolling = startVisiblePolling(
+      () => Promise.all([fetchConversations(), fetchUnreadCount()]),
+      60_000
+    )
 
     return () => {
       if (channelRef.current) {
         supabase.removeChannel(channelRef.current)
         channelRef.current = null
       }
-      clearInterval(t)
+      stopPolling()
     }
   }, [fetchConversations, fetchUnreadCount])
 
   // ── Supabase Realtime: listen for messages in the selected thread ──
   useEffect(() => {
     if (!selectedId) return
-    fetchMessages()
-
     const supabase = createClient()
     const channel = supabase
       .channel(`admin-chat-thread-${selectedId}`)
@@ -206,15 +202,14 @@ export default function AdminChatPage() {
 
     selectedChannelRef.current = channel
 
-    // Fallback poll every 8 seconds
-    const t = setInterval(fetchMessages, 8000)
+    const stopPolling = startVisiblePolling(fetchMessages, 60_000)
 
     return () => {
       if (selectedChannelRef.current) {
         supabase.removeChannel(selectedChannelRef.current)
         selectedChannelRef.current = null
       }
-      clearInterval(t)
+      stopPolling()
     }
   }, [selectedId, fetchMessages])
 

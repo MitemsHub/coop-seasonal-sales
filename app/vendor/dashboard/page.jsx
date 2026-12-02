@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useVendorProfile } from '../../contexts/VendorProfileContext'
 import Link from 'next/link'
 import { Calendar, ShoppingBag, Store, TrendingUp } from 'lucide-react'
 import Skeleton from '../../components/ui/Skeleton'
@@ -43,43 +44,17 @@ function AvailabilityChip({ open }) {
 
 export default function VendorDashboardPage() {
   const [stats, setStats] = useState(null)
-  const [profile, setProfile] = useState(null)
+  const profile = useVendorProfile()
   const [error, setError] = useState('')
 
   useEffect(() => {
-    Promise.all([
-      fetch('/api/vendor/exhibition/stats', { cache: 'no-store' }).then((r) => r.json()),
-      fetch('/api/vendor/session', { cache: 'no-store' }).then((r) => r.json()),
-    ])
-      .then(([s, p]) => {
+    fetch('/api/vendor/exhibition/stats', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((s) => {
         if (s?.ok) setStats(s.stats)
-        if (p?.ok) setProfile(p)
         if (!s?.ok && s?.error) setError(s.error)
       })
       .catch(() => setError('Failed to load dashboard'))
-  }, [])
-
-  // Live module availability — re-read the vendor session every 60s so the
-  // chip tracks their own season being opened/closed without a reload.
-  useEffect(() => {
-    let cancelled = false
-    const refresh = async () => {
-      try {
-        const r = await fetch('/api/vendor/session', { cache: 'no-store' })
-        if (!r.ok) return
-        const j = await r.json()
-        if (cancelled || !j?.ok) return
-        setProfile(j)
-      } catch {
-        // Best-effort — keep the last known season rather than flashing Closed.
-      }
-    }
-    refresh()
-    const id = setInterval(refresh, 60000)
-    return () => {
-      cancelled = true
-      clearInterval(id)
-    }
   }, [])
 
   const trail = getTrail('vendor', '/vendor/dashboard')

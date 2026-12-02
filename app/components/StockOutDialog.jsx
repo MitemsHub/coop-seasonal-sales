@@ -8,6 +8,7 @@
 // unread alert, then offers the one thing that fixes it — the new quantity, if
 // they still have more. Dismissing marks those alerts read, so the popup comes
 // back only when something else sells out.
+import { startVisiblePolling } from '@/lib/visiblePolling'
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { AlertTriangle, PackageCheck } from 'lucide-react'
@@ -47,16 +48,7 @@ export default function StockOutDialog() {
   }, [])
 
   useEffect(() => {
-    load()
-    const timer = setInterval(load, POLL_MS)
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') load()
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisible)
-    }
+    return startVisiblePolling(load, POLL_MS)
   }, [load])
 
   const markRead = async (alertIds) => {

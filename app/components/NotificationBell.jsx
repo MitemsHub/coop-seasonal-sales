@@ -5,6 +5,7 @@
 // Clicking the bell opens a dropdown panel with the persistent notifications
 // inbox (order status events recorded by the status watchers), so members can
 // review them long after the transient toast is gone.
+import { startVisiblePolling } from '@/lib/visiblePolling'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
@@ -105,11 +106,7 @@ export default function NotificationBell({ memberId }) {
 
   useEffect(() => {
     setLoading(true)
-    load()
-    // Keep the badge fresh while the header is mounted (status watchers land
-    // in the inbox at any time).
-    const t = setInterval(load, 45_000)
-    return () => clearInterval(t)
+    return startVisiblePolling(load, 45_000)
   }, [load])
 
   // Keep a ref mirror of `open` so `load` can read it without recreating the
@@ -122,20 +119,11 @@ export default function NotificationBell({ memberId }) {
   // through recordMemberNotification) — refresh immediately so the badge
   // pulses the moment it lands.
   useEffect(() => {
-    const onRecorded = () => load()
+    const onRecorded = () => {
+      if (document.visibilityState !== 'hidden') load()
+    }
     window.addEventListener('coop:member-notification', onRecorded)
     return () => window.removeEventListener('coop:member-notification', onRecorded)
-  }, [load])
-
-  // Refetch when the tab becomes visible again (returning from background,
-  // switching tabs) so a stale badge from while the page was hidden is fixed
-  // instantly — the top-id check will pulse if anything new landed meanwhile.
-  useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') load()
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => document.removeEventListener('visibilitychange', onVisible)
   }, [load])
 
   // Close on outside click and ESC while the panel is open.
