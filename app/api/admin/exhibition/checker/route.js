@@ -294,9 +294,15 @@ export async function GET(request) {
     const foodCycleName = [...new Set(foodOrders.map((r) => r.cycle_name).filter(Boolean))].join(', ')
 
     const exhibitionTotal = sumBy(exhibitionOrders, (r) => Number(r.total_amount || 0))
-    const exhibitionPrincipal = sumBy(exhibitionOrders, (r) => goodsOf(r))
     const exhibitionSavings = sumBy(exhibitionOrders.filter((r) => r.payment_option === 'Savings'), (r) => Number(r.total_amount || 0))
     const exhibitionLoan = sumBy(exhibitionOrders.filter((r) => r.payment_option === 'Loan'), (r) => Number(r.total_amount || 0))
+    // The principal of what was bought on loan, which is what the closing
+    // card's "Prin. Only" says. The repayable total above carries the season's
+    // interest and would overstate what the member took out.
+    const exhibitionLoanPrincipal = sumBy(
+      exhibitionOrders.filter((r) => r.payment_option === 'Loan'),
+      (r) => goodsOf(r),
+    )
 
     const savings = Number(member.savings || 0)
     const savingsSpent = foodSavings + exhibitionSavings
@@ -332,6 +338,24 @@ export async function GET(request) {
         } else loanSpaceWarning = exposure?.error || ''
       } catch (e) {
         loanSpaceWarning = e.message || ''
+      }
+    }
+
+    // Savings room from the same function, asked the Savings way: a loan out is
+    // the answer ₦0, and a refusal is that answer rather than an error to show
+    // the desk. Null means the season is closed, not that there is no room.
+    let savingsEligible = null
+    if (cycle?.id) {
+      try {
+        const { data: savingsRoom } = await supabase.rpc('check_exhibition_exposure_atomic', {
+          p_member_id: memberId,
+          p_payment_option: 'Savings',
+          p_total_amount: 0,
+          p_cycle_id: Number(cycle.id),
+        })
+        savingsEligible = Number(savingsRoom?.savingsEligible || 0)
+      } catch {
+        savingsEligible = null
       }
     }
 
@@ -374,17 +398,18 @@ export async function GET(request) {
         food_year: exhibitionYear,
         exhibition_order_count: exhibitionOrders.length,
         exhibition_total: exhibitionTotal,
-        exhibition_principal: exhibitionPrincipal,
         exhibition_savings: exhibitionSavings,
         exhibition_loan: exhibitionLoan,
+        exhibition_loan_principal: exhibitionLoanPrincipal,
         // Which figure the day ledger's Loan line is measured on, so the screen
         // can say "goods" only when that is what the season enforces.
         loan_basis_is_goods: loanBasisIsGoods,
         shopping_days: days.length,
-        // Principal only: what the goods were worth, with no distribution
-        // interest — the desk compares this against what the member took out,
-        // not against what they will repay.
-        total_shopped: foodTotal + exhibitionPrincipal,
+        // What was actually bought on loan, principal only. The closing card
+        // is labelled Loan, so cash and savings purchases must not be added in
+        // here: E00076's cash food order used to read as a loan.
+        total_shopped_on_loan: foodLoan + exhibitionLoanPrincipal,
+        savings_eligible: savingsEligible,
         savings_spent: savingsSpent,
         savings_balance: savings - savingsSpent,
         loan_space_left: loanSpaceLeft,

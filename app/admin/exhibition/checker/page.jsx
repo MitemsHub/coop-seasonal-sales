@@ -24,6 +24,18 @@ const naira = (v) =>
     maximumFractionDigits: 0,
   }).format(Number(v || 0))
 
+// Why a member can or cannot use half their savings, in the desk's words. The
+// half itself comes from the database (summary.savings_eligible): a member
+// carrying a loan is handed ₦0, so saying "half the savings balance left" next
+// to their balance was telling the officer to offer money the counter refuses.
+function halfNoteFor(summary, savingsEligible) {
+  if (savingsEligible == null) return 'No open season'
+  if (savingsEligible > 0) return 'Member is eligible to use 50% of savings'
+  if (Number(summary?.loan_balance || 0) >= 1) return `Member has loan of ${naira(summary.loan_balance)}`
+  if (Number(summary?.savings || 0) > 0) return 'Savings held by a loan order this season'
+  return 'No savings left to use'
+}
+
 function timeOf(iso) {
   if (!iso) return '—'
   try {
@@ -280,10 +292,9 @@ export default function ExhibitionCheckerPage() {
   const summary = data?.summary
   const days = data?.days || []
   const savingsBalance = Number(summary?.savings_balance || 0)
-  // What the member can still shop with out of savings, and the half of it the
-  // desk hands over at a time. A spent-out member reads ₦0, not a negative half
-  // that looks like a credit.
-  const savingsHalfToUse = Math.max(0, savingsBalance) / 2
+  // The half the counter will actually hand over, from the function that
+  // enforces it — not half the balance, which a member with a loan never gets.
+  const savingsEligible = summary?.savings_eligible
   const loanParts = summary?.loan_space_parts || []
 
   return (
@@ -495,19 +506,19 @@ export default function ExhibitionCheckerPage() {
               <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
                 <Stat
                   label="Total shopped on Loan (Prin. Only)"
-                  value={naira(summary.total_shopped)}
+                  value={naira(summary.total_shopped_on_loan)}
                   note={
                     // Each part stays whole: in a half-width phone card the
                     // amount used to drop onto its own line, leaving a bare
                     // "Food =" behind.
                     <span className="block text-[11px] sm:text-xs">
                       <span className="block whitespace-nowrap">
-                        Food = {naira(summary.food_total)}
+                        Food = {naira(summary.food_loan)}
                       </span>
                       <span className="block whitespace-nowrap">
                         <span className="sm:hidden">Exh.</span>
                         <span className="hidden sm:inline">Exhibition</span> ={' '}
-                        {naira(summary.exhibition_principal)}
+                        {naira(summary.exhibition_loan_principal)}
                       </span>
                     </span>
                   }
@@ -537,8 +548,8 @@ export default function ExhibitionCheckerPage() {
                 />
                 <Stat
                   label="50% to use"
-                  value={naira(savingsHalfToUse)}
-                  note="Half the savings balance left"
+                  value={savingsEligible == null ? '—' : naira(savingsEligible)}
+                  note={halfNoteFor(summary, savingsEligible)}
                 />
                 <Stat
                   label="Available Loan Facility"
