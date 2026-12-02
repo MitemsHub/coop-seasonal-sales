@@ -10,6 +10,7 @@ import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
 import { CheckCircle2, Clock, Inbox, PackageCheck, Plus, RefreshCw, RotateCcw, Search, XCircle } from 'lucide-react'
 import CounterInvoiceModal from '../../components/CounterInvoiceModal'
+import RemindUnconfirmedButton from './RemindUnconfirmedButton'
 import ExportButton from '../../components/ui/ExportButton'
 import Pagination from '../../components/ui/Pagination'
 import DraggableModal from '../../components/DraggableModal'
@@ -757,6 +758,7 @@ export default function ExhibitionOrdersContent({ status = 'Pending' }) {
                 Confirm ({selectedCount})
               </button>
             )}
+            {status === 'Approved' && <RemindUnconfirmedButton cycleFilter={cycleFilter} />}
             {canCancel && (
               <button
                 type="button"
