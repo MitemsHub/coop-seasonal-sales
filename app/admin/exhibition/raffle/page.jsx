@@ -47,10 +47,27 @@ const SLICE_COLORS = ['#0d9488', '#f59e0b', '#3b82f6', '#8b5cf6', '#ef4444', '#2
 const MAX_SLICES = 36
 const SPIN_MS = 4800
 
+// A prize draw should not depend on Math.random's seed. Draw indexes from the
+// platform CSPRNG with rejection sampling, so every slice — and every finalist
+// taken from a pool larger than the wheel — is exactly equally likely.
+function randomIndex(max) {
+  if (max <= 1) return 0
+  const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined
+  if (!cryptoObj?.getRandomValues) return Math.floor(Math.random() * max)
+  const limit = Math.floor(0x100000000 / max) * max
+  const buf = new Uint32Array(1)
+  let value = 0
+  do {
+    cryptoObj.getRandomValues(buf)
+    value = buf[0]
+  } while (value >= limit)
+  return value % max
+}
+
 function shuffle(list) {
   const a = [...list]
   for (let i = a.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1))
+    const j = randomIndex(i + 1)
     ;[a[i], a[j]] = [a[j], a[i]]
   }
   return a
@@ -268,7 +285,7 @@ export default function ExhibitionRafflePage() {
 
   const spin = () => {
     if (spinning || !pool.length) return
-    const index = Math.floor(Math.random() * pool.length)
+    const index = randomIndex(pool.length)
     const seg = 360 / pool.length
     const target = (360 - (index + 0.5) * seg) % 360
     const current = ((rotation % 360) + 360) % 360
@@ -357,8 +374,9 @@ export default function ExhibitionRafflePage() {
             </Button>
           </div>
           <p className="text-xs text-muted">
-            Qualifying spend is the member's total confirmed exhibition orders for the season.
-            Pending, approved and cancelled orders do not count.
+            Qualifying spend is the value of the goods on the member's confirmed orders this
+            season — loan interest is not counted, so a loan and a savings basket of the same
+            goods qualify alike. Pending, approved and cancelled orders do not count.
           </p>
         </Card>
 

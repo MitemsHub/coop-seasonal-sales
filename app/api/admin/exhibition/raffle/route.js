@@ -7,6 +7,12 @@
 // approved order is not a completed purchase yet, and a cancelled one never
 // was, so neither buys a ticket. Each qualifying member holds one ticket; the
 // page draws the winner, this route only decides who is in the hat.
+//
+// Qualifying spend is the VALUE OF THE GOODS, from the order lines. A loan
+// order's total carries interest on top of the goods (at this season's rate),
+// so measuring a ticket on total_amount let a loan member clear the threshold
+// on a smaller basket than a savings member buying the same things. Lines are
+// the goods value for both payment options.
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
 import { validateSession } from '@/lib/validation'
@@ -15,6 +21,7 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 const PAGE = 1000
+const ORDER_ID_CHUNK = 100
 const DEFAULT_MIN = 1000000
 
 export async function GET(request) {
@@ -24,7 +31,10 @@ export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url)
     const cycleId = Math.trunc(Number(searchParams.get('cycle_id') || 0))
-    const rawMin = Number(searchParams.get('min_amount'))
+    // An absent min_amount must mean the default, not zero: Number(null) is 0,
+    // which put every member with any confirmed order on the wheel.
+    const minParam = searchParams.get('min_amount')
+    const rawMin = minParam === null || minParam.trim() === '' ? NaN : Number(minParam)
     const minAmount = Number.isFinite(rawMin) && rawMin >= 0 ? rawMin : DEFAULT_MIN
 
     const supabase = createClient()
@@ -70,6 +80,34 @@ export async function GET(request) {
       if (chunk.length < PAGE) break
     }
 
+    // Goods value per order (see the header): order lines are the basket,
+    // order total_amount is the basket plus loan interest. Read paged — an
+    // unpaged read is silently capped at 1000 rows.
+    const goodsByOrder = new Map()
+    const orderIds = orders.map((o) => Number(o.id)).filter((id) => Number.isFinite(id))
+    for (let i = 0; i < orderIds.length; i += ORDER_ID_CHUNK) {
+      const chunk = orderIds.slice(i, i + ORDER_ID_CHUNK)
+      const lines = []
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await supabase
+          .from('exhibition_order_lines')
+          .select('order_id, amount')
+          .in('order_id', chunk)
+          .range(from, from + PAGE - 1)
+        if (error) {
+          console.warn('[raffle] order lines read failed:', error.message)
+          break
+        }
+        const rows = data || []
+        lines.push(...rows)
+        if (rows.length < PAGE) break
+      }
+      for (const l of lines) {
+        const id = Number(l.order_id)
+        goodsByOrder.set(id, (goodsByOrder.get(id) || 0) + Number(l.amount || 0))
+      }
+    }
+
     const byMember = new Map()
     for (const o of orders) {
       const key = String(o.member_id || '').trim().toUpperCase()
@@ -82,7 +120,8 @@ export async function GET(request) {
         last_order_at: null,
       }
       cur.orders += 1
-      cur.amount += Number(o.total_amount || 0)
+      const goods = goodsByOrder.get(Number(o.id))
+      cur.amount += goods !== undefined ? goods : Number(o.total_amount || 0)
       if (!cur.member_name && o.member_name_snapshot) cur.member_name = String(o.member_name_snapshot)
       if (o.created_at && (!cur.last_order_at || o.created_at > cur.last_order_at)) cur.last_order_at = o.created_at
       byMember.set(key, cur)

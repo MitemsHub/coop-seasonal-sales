@@ -44,6 +44,21 @@ function dayLabel(ymd) {
   })
 }
 
+// The ledger numbers the SEASON's days, not "this member's first, second…".
+// The cycle's opening day (start date, Lagos) is Day 1, so every desk reads the
+// same number for the same calendar day: when the exhibition opened on 30 Nov,
+// a member whose first purchase is 1 Dec is on Day 2, not Day 1. A date before
+// the opening (pre-season test entries) has no season day — null, labelled
+// rather than borrowing a number.
+function seasonDayNumber(dateKey, seasonFirstKey) {
+  if (!dateKey || !seasonFirstKey) return null
+  const start = Date.parse(`${seasonFirstKey}T00:00:00Z`)
+  const day = Date.parse(`${dateKey}T00:00:00Z`)
+  if (!Number.isFinite(start) || !Number.isFinite(day)) return null
+  const index = Math.round((day - start) / 86400000) + 1
+  return index >= 1 ? index : null
+}
+
 export async function GET(request) {
   const session = await validateSession(request, 'admin')
   if (!session.valid) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
@@ -270,10 +285,13 @@ export async function GET(request) {
       byDay.set(key, cur)
     }
 
+    const seasonFirstDay = dayKey(cycle?.starts_at)
     const days = [...byDay.values()]
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
       .map((d, index) => ({
-        day: index + 1,
+        // Season day (opening day = Day 1). Cycles without a start date fall
+        // back to the old sequence so the ledger still numbers its rows.
+        day: seasonDayNumber(d.date, seasonFirstDay) ?? (seasonFirstDay ? null : index + 1),
         date: d.date,
         date_label: dayLabel(d.date),
         orders: d.orders.sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || ''))),

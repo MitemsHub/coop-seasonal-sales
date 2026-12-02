@@ -482,7 +482,7 @@ function ExhibitionDashboard({ loading, data }) {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard loading={loading} icon={Store} title="Active cycles" value={loading ? '' : (summary.active_cycles ?? 0).toLocaleString()} delta={`${summary.branches ?? 0} branch${summary.branches === 1 ? '' : 'es'}`} trend="flat" href="/admin/exhibition/cycles" />
         <StatCard loading={loading} icon={Package} title="Vendors" value={loading ? '' : (summary.vendors ?? 0).toLocaleString()} delta={`${summary.orders ?? 0} invoices`} trend="flat" href="/admin/exhibition/vendors" />
-        <StatCard loading={loading} icon={ClipboardList} title="Orders" value={loading ? '' : (summary.orders ?? 0).toLocaleString()} delta={`${summary.active_orders ?? 0} this cycle`} trend="flat" href="/admin/exhibition/reports" />
+        <StatCard loading={loading} icon={ClipboardList} title="Orders" value={loading ? '' : (summary.orders ?? 0).toLocaleString()} delta={`${summary.all_orders ?? summary.orders ?? 0} incl. cancelled`} trend="flat" href="/admin/exhibition/reports" />
         <StatCard loading={loading} featured icon={Banknote} title="Total value" value={loading ? '' : naira(amounts.total)} delta="non-cancelled, this cycle" trend="flat" href="/admin/exhibition/reports" />
         <StatCard loading={loading} icon={Wallet} title="Loan" value={loading ? '' : naira(amounts.loans)} delta="loan orders" trend="flat" href="/admin/exhibition/reports" />
         <StatCard loading={loading} icon={PiggyBank} title="Savings" value={loading ? '' : naira(amounts.savings)} delta="savings orders" trend="flat" href="/admin/exhibition/reports" />

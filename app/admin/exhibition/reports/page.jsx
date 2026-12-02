@@ -756,6 +756,11 @@ export default function ExhibitionReportsPage() {
                 <div className="text-[13px] font-semibold sm:text-lg mt-1">{s.vendors}</div>
               </div>
               <div className="ui-card p-4">
+                <div className="text-xs text-muted">Orders</div>
+                <div className="text-[13px] font-semibold sm:text-lg mt-1">{s.orders ?? 0}</div>
+                <div className="text-[10px] text-muted mt-0.5">{byStatus.Cancelled || 0} cancelled</div>
+              </div>
+              <div className="ui-card p-4">
                 <div className="text-xs text-muted">Pending</div>
                 <div className="text-[13px] font-semibold sm:text-lg mt-1">{byStatus.Pending || 0}</div>
               </div>

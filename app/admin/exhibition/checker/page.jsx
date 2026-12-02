@@ -141,7 +141,7 @@ function DayLedger({ days, loanBasisIsGoods, onOpen }) {
           <div key={d.date}>
             <div className="flex items-baseline justify-between gap-2 border-b border-line-subtle pb-1">
               <div className="min-w-0">
-                <span className="text-sm font-semibold text-fg">Day {d.day}</span>
+                <span className="text-sm font-semibold text-fg">{d.day ? `Day ${d.day}` : 'Pre-season'}</span>
                 <span className="ml-2 text-xs text-muted">{d.date_label}</span>
               </div>
               <span className="shrink-0 text-sm font-bold tabular-nums text-fg">{naira(d.total)}</span>

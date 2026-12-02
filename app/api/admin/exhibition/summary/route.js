@@ -15,6 +15,42 @@ function isMissingTable(error, table) {
   return msg.includes(String(table || '').toLowerCase()) && (msg.includes('does not exist') || msg.includes('could not find the table'))
 }
 
+// PostgREST (Supabase) caps a single response at 1000 rows. Every table read
+// below is paged: an unpaged read silently dropped everything past the 1000th
+// order line, which is why vendors whose sales fell past that point were
+// missing or understated in "By Vendor" even though they had confirmed orders.
+const PAGE = 1000
+
+async function selectAll(build) {
+  const rows = []
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await build().range(from, from + PAGE - 1)
+    if (error) return { data: rows, error }
+    const chunk = data || []
+    rows.push(...chunk)
+    if (chunk.length < PAGE) return { data: rows, error: null }
+  }
+}
+
+// Member categories are single-letter codes in the roster: A = Active,
+// R = Retiree, P = Pensioner, E = Coop Staff (the same labels the counter
+// invoice uses). Full-word legacy values are accepted too, and anything else
+// falls into "Other" so the table stays one row per member type.
+const MEMBER_CATEGORY_LABELS = { A: 'Active', R: 'Retiree', P: 'Pensioner', E: 'Coop Staff' }
+const MEMBER_CATEGORY_ORDER = ['Active', 'Pensioner', 'Retiree', 'Coop Staff', 'Other']
+
+function memberCategoryLabel(raw) {
+  const value = String(raw || '').trim()
+  if (!value) return 'Other'
+  const code = MEMBER_CATEGORY_LABELS[value.charAt(0).toUpperCase()]
+  if (code) return code
+  if (/pension/i.test(value)) return 'Pensioner'
+  if (/retire/i.test(value)) return 'Retiree'
+  if (/staff/i.test(value)) return 'Coop Staff'
+  if (/active/i.test(value)) return 'Active'
+  return 'Other'
+}
+
 export async function GET(request) {
   const session = await validateSession(request, 'admin')
   if (!session.valid) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
@@ -24,9 +60,15 @@ export async function GET(request) {
 
     const [cyclesRes, vendorsRes, ordersRes, payRes] = await Promise.all([
       supabase.from('exhibition_cycles').select('id, name, code, status, vendor_deduction_rate_pct, created_at, starts_at, ends_at, branch_id'),
-      supabase.from('exhibition_vendors').select('id'),
-      supabase.from('exhibition_orders').select('id, order_id, status, total_amount, member_id, member_name_snapshot, payment_option, created_at, cycle_id, branch_id'),
-      supabase.from('exhibition_vendor_payment_status').select('id, vendor_id, paid, amount'),
+      supabase.from('exhibition_vendors').select('id, name'),
+      selectAll(() =>
+        supabase
+          .from('exhibition_orders')
+          .select('id, order_id, status, total_amount, member_id, member_name_snapshot, payment_option, created_at, cycle_id, branch_id')
+      ),
+      selectAll(() =>
+        supabase.from('exhibition_vendor_payment_status').select('id, vendor_id, paid, amount')
+      ),
     ])
 
     if (cyclesRes.error && isMissingTable(cyclesRes.error, 'exhibition')) {
@@ -57,6 +99,12 @@ export async function GET(request) {
       ? new Set([requestedCycleId])
       : new Set(activeCycles.map((c) => Number(c.id)))
     const activeOrders = orders.filter((o) => targetCycleIds.has(Number(o.cycle_id)))
+    // Everything money-shaped in this report (totals, payment split, status
+    // table, vendor ranking) leaves cancelled orders out; the order COUNTS the
+    // dashboard cards show must use the same set, or the dashboard's "Orders"
+    // read one higher than the report's By Status for no reason the desk can
+    // see. Cancelled stays visible in byStatus and in all_orders.
+    const notCancelled = activeOrders.filter((o) => o.status !== 'Cancelled')
 
     // Order figures report the ACTIVE period (the current season across the
     // live branches), mirroring the rep-side active-cycle scoping. The
@@ -71,7 +119,6 @@ export async function GET(request) {
     // Cash is not an exhibition payment method (stands are paid directly), so
     // there is no cash bucket to report: only Loan and Savings reach the books.
     const byPayment = { Loan: { orders: 0, amount: 0 }, Savings: { orders: 0, amount: 0 } }
-    const byCategory = new Map()
     const byLocation = new Map()
     let amount = 0
     let loanPrincipal = 0
@@ -98,21 +145,24 @@ export async function GET(request) {
     }
     const amounts = { total: amount, loans: loanPrincipal + loanInterest, savings: savingsAmount }
 
-    // Per-vendor order value (selected cycle, non-cancelled) for the top/bottom
-    // vendor performance charts — mirroring the food dashboard's branch charts.
+    // ── Vendor ranking from a paged read of the order lines ───────────
+    // (By Category is a member-category table, built from the orders below.)
     let vendorsByValue = []
     if (targetCycleIds.size) {
-      const [linesRes, vendorsRes] = await Promise.all([
+      const linesRes = await selectAll(() =>
         supabase
           .from('exhibition_order_lines')
-          .select('vendor_id, amount, orders:order_id(cycle_id, status)')
+          .select('order_id, vendor_id, amount, orders:order_id(cycle_id, status)')
           .in('orders.cycle_id', Array.from(targetCycleIds))
-          .neq('orders.status', 'Cancelled'),
-        supabase.from('exhibition_vendors').select('id, name'),
-      ])
-      const vendorName = new Map((vendorsRes?.data || []).map((v) => [Number(v.id), v.name || '']))
+          .neq('orders.status', 'Cancelled')
+      )
+      if (linesRes.error) {
+        console.warn('[exhibition-summary] order lines read failed:', linesRes.error.message)
+      }
+      const vendorRows = vendorsRes?.data || []
+      const vendorName = new Map(vendorRows.map((v) => [Number(v.id), v.name || '']))
       const acc = new Map()
-      for (const l of linesRes?.data || []) {
+      for (const l of linesRes.data || []) {
         const cid = Number(l.orders?.cycle_id)
         if (!targetCycleIds.has(cid)) continue
         const vid = Number(l.vendor_id)
@@ -122,6 +172,47 @@ export async function GET(request) {
         .map(([vendor_id, value]) => ({ vendor_id, vendor_name: vendorName.get(vendor_id) || 'Vendor', value }))
         .sort((a, b) => b.value - a.value)
     }
+
+    // ── By Category: the co-op's member types ─────────────────────────
+    // Active / Pensioner / Retiree / Coop Staff, from each order's member
+    // record. Amounts are order totals (loan interest included), the same
+    // basis as By Payment and By Delivery Location, so the rows add up to the
+    // report's Total Amount. Vendor trade labels are free text and produced
+    // dozens of near-duplicate rows, so they are not used here.
+    const byCategory = new Map()
+    const categoryByMember = new Map()
+    const memberIds = [
+      ...new Set(
+        notCancelled
+          .map((o) => String(o.member_id || '').trim().toUpperCase())
+          .filter(Boolean)
+      ),
+    ]
+    for (let i = 0; i < memberIds.length; i += 100) {
+      const chunk = memberIds.slice(i, i + 100)
+      const { data, error } = await supabase
+        .from('members')
+        .select('member_id, category')
+        .in('member_id', chunk)
+      if (error) {
+        console.warn('[exhibition-summary] member category read failed:', error.message)
+        continue
+      }
+      for (const m of data || []) {
+        categoryByMember.set(String(m.member_id || '').trim().toUpperCase(), memberCategoryLabel(m.category))
+      }
+    }
+    for (const o of notCancelled) {
+      const key = String(o.member_id || '').trim().toUpperCase()
+      const label = categoryByMember.get(key) || 'Other'
+      const agg = byCategory.get(label) || { key: label, orders: 0, amount: 0 }
+      agg.orders += 1
+      agg.amount += Number(o.total_amount || 0)
+      byCategory.set(label, agg)
+    }
+    const byCategoryArr = [...byCategory.values()].sort(
+      (a, b) => MEMBER_CATEGORY_ORDER.indexOf(a.key) - MEMBER_CATEGORY_ORDER.indexOf(b.key)
+    )
 
     // ── Per-cycle payout figures for the dashboard chart ──────────────
     // Gross = non-cancelled line totals, deduction at the cycle's vendor
@@ -139,15 +230,19 @@ export async function GET(request) {
     const payAcc = new Map(recentCycleIds.map((id) => [id, { gross: 0, paid: 0 }]))
     if (recentCycleIds.length) {
       const [linesRes, payAllRes] = await Promise.all([
-        supabase
-          .from('exhibition_order_lines')
-          .select('vendor_id, order_id, amount, orders:order_id(cycle_id, status)')
-          .in('orders.cycle_id', recentCycleIds)
-          .neq('orders.status', 'Cancelled'),
-        supabase
-          .from('exhibition_vendor_payment_status')
-          .select('cycle_id, vendor_id, amount, paid')
-          .in('cycle_id', recentCycleIds),
+        selectAll(() =>
+          supabase
+            .from('exhibition_order_lines')
+            .select('vendor_id, order_id, amount, orders:order_id(cycle_id, status)')
+            .in('orders.cycle_id', recentCycleIds)
+            .neq('orders.status', 'Cancelled')
+        ),
+        selectAll(() =>
+          supabase
+            .from('exhibition_vendor_payment_status')
+            .select('cycle_id, vendor_id, amount, paid')
+            .in('cycle_id', recentCycleIds)
+        ),
       ])
       // Gross per (cycle, vendor) and paid-state per (cycle, vendor).
       const grossByVendor = new Map()
@@ -202,32 +297,16 @@ export async function GET(request) {
       }
     })
 
-    // By category (from order lines → products)
-    if (targetCycleIds.size) {
-      const { data: catLines } = await supabase
-        .from('exhibition_order_lines')
-        .select('amount, category, orders:order_id(cycle_id, status)')
-        .in('orders.cycle_id', Array.from(targetCycleIds))
-        .neq('orders.status', 'Cancelled')
-      for (const l of catLines || []) {
-        if (!targetCycleIds.has(Number(l.orders?.cycle_id))) continue
-        const cat = String(l.category || 'Uncategorised')
-        if (!byCategory.has(cat)) byCategory.set(cat, { key: cat, orders: 0, amount: 0 })
-        const agg = byCategory.get(cat)
-        agg.orders += 1
-        agg.amount += Number(l.amount || 0)
-      }
-    }
-    const byCategoryArr = Array.from(byCategory.values()).sort((a, b) => b.amount - a.amount)
-
     // By delivery branch (from orders)
     const branchNameMap = new Map()
     if (targetCycleIds.size) {
-      const { data: branchOrders } = await supabase
-        .from('exhibition_orders')
-        .select('branch_id, total_amount, status, branches:branch_id(name)')
-        .in('cycle_id', Array.from(targetCycleIds))
-        .neq('status', 'Cancelled')
+      const { data: branchOrders } = await selectAll(() =>
+        supabase
+          .from('exhibition_orders')
+          .select('branch_id, total_amount, status, branches:branch_id(name)')
+          .in('cycle_id', Array.from(targetCycleIds))
+          .neq('status', 'Cancelled')
+      )
       for (const o of branchOrders || []) {
         const bId = Number(o.branch_id)
         if (!branchNameMap.has(bId)) branchNameMap.set(bId, o.branches?.name || `Branch ${bId}`)
@@ -257,7 +336,8 @@ export async function GET(request) {
           : null,
         branches: new Set(orders.map((o) => Number(o.branch_id)).filter(Boolean)).size,
         vendors: vendors.length,
-        orders: activeOrders.length,
+        orders: notCancelled.length,
+        all_orders: activeOrders.length,
         byStatus,
         byPayment: Object.entries(byPayment).filter(([, v]) => v.orders > 0).map(([key, v]) => ({ key, ...v })),
         byCategory: byCategoryArr,
@@ -268,8 +348,8 @@ export async function GET(request) {
         loanTotal: loanPrincipal + loanInterest,
         amounts,
         vendors_by_value: vendorsByValue,
-        active_orders: activeOrders.length,
-        active_amount: activeOrders.filter((o) => o.status !== 'Cancelled').reduce((s, o) => s + Number(o.total_amount || 0), 0),
+        active_orders: notCancelled.length,
+        active_amount: notCancelled.reduce((s, o) => s + Number(o.total_amount || 0), 0),
         // Vendor-aware: only vendors whose payment rows are ALL paid count,
         // so a partially-paid multi-order vendor is excluded entirely. The
         // figure is the sum of those vendors' paid row amounts (checkout-time
