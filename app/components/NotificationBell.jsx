@@ -38,6 +38,9 @@ const EVENT_META = {
   cancelled: { label: 'Cancelled', Icon: XCircle, tone: 'danger' },
   restored: { label: 'Restored', Icon: RotateCcw, tone: 'brand' },
   'rolled-back': { label: 'Moved back', Icon: RotateCcw, tone: 'neutral' },
+  // The desk's reminder that an approved order still needs the member's
+  // "Confirm receipt" tap — the one event that asks for something.
+  'confirm-reminder': { label: 'Action needed', Icon: BellRing, tone: 'brand' },
 }
 
 function timeAgo(iso) {
