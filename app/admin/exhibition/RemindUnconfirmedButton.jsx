@@ -108,7 +108,13 @@ export default function RemindUnconfirmedButton({ cycleFilter = '' }) {
   // still quietly mailing people.
   useEffect(() => () => { stopRef.current = true }, [])
 
-  const toSend = plan?.to_send ?? 0
+  // The figures describe the members this click will actually write to. The ones
+  // already reminded today are skipped, so totalling the whole list overstated
+  // what the button is about to do.
+  const targets = (plan?.members || []).filter((m) => !m.reminded_today)
+  const toSend = targets.length
+  const toSendOrders = targets.reduce((n, m) => n + m.orders, 0)
+  const toSendAmount = targets.reduce((n, m) => n + m.amount, 0)
   const skipped = plan?.reminded_today ?? 0
   const percent = progress.total ? Math.round((progress.done / progress.total) * 100) : 0
 
@@ -150,8 +156,8 @@ export default function RemindUnconfirmedButton({ cycleFilter = '' }) {
                 <>
                   <p className="text-fg">
                     <strong>{toSend}</strong> member{toSend === 1 ? '' : 's'} hold{' '}
-                    <strong>{plan.total_orders}</strong> approved order{plan.total_orders === 1 ? '' : 's'} they never
-                    confirmed, worth <strong>{naira(plan.total_amount)}</strong>.
+                    <strong>{toSendOrders}</strong> approved order{toSendOrders === 1 ? '' : 's'} they never
+                    confirmed, worth <strong>{naira(toSendAmount)}</strong>.
                   </p>
                   <p className="text-muted">
                     Each one gets a bell notification and an email listing their orders, with the link to confirm.
