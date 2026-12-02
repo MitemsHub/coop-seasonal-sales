@@ -19,6 +19,7 @@ import Input from '../../../components/ui/Input'
 import Select from '../../../components/ui/Select'
 import Skeleton from '../../../components/ui/Skeleton'
 import { Table, THead, TBody, TR, TH, TD } from '../../../components/ui/Table'
+import Pagination from '../../../components/ui/Pagination'
 
 const naira = (v) =>
   new Intl.NumberFormat('en-NG', {
@@ -170,6 +171,10 @@ export default function ExhibitionRafflePage() {
   // input box can be edited afterwards, so a draw must record this figure (not
   // the box) or its amount would disagree with the finalists it lists.
   const [loadedMin, setLoadedMin] = useState(0)
+  // The holder list is the longest thing on this page. Read a page at a time it
+  // ends level with the wheel instead of running on for every ticket in the hat.
+  const [ticketPage, setTicketPage] = useState(1)
+  const [ticketPageSize, setTicketPageSize] = useState(10)
   const timer = useRef(null)
 
   const load = useCallback(async (opts = {}) => {
@@ -191,6 +196,8 @@ export default function ExhibitionRafflePage() {
       setCycle(json.cycle || null)
       if (!nextCycle && json.cycle?.id) setCycleId(String(json.cycle.id))
       setEntries(json.entries || [])
+      // A new season or qualifying amount is a new list; stay on its first page.
+      setTicketPage(1)
       setTotals(json.totals || { members: 0, orders: 0, amount: 0, shopping_members: 0 })
       setLoadedMin(Number(json.min_amount ?? nextMin ?? 0) || 0)
       setPool(shuffle(json.entries || []).slice(0, MAX_SLICES))
@@ -279,6 +286,12 @@ export default function ExhibitionRafflePage() {
   }
 
   const qualifyingLabel = cycle?.name || cycle?.code || 'this season'
+  // Rank is the member's place in the whole list, not in the page, so page 2
+  // starts at 11 rather than numbering every page from one.
+  const ticketPageCount = Math.max(1, Math.ceil(entries.length / ticketPageSize))
+  const ticketPageSafe = Math.min(Math.max(1, ticketPage), ticketPageCount)
+  const ticketOffset = (ticketPageSafe - 1) * ticketPageSize
+  const pagedEntries = entries.slice(ticketOffset, ticketOffset + ticketPageSize)
 
   return (
     <ProtectedRoute allowedRoles={['admin']}>
@@ -458,34 +471,54 @@ export default function ExhibitionRafflePage() {
                 {entries.length === 0 ? (
                   <p className="text-sm text-muted">No qualifying members.</p>
                 ) : (
-                  <Table>
-                    <THead>
-                      <TR>
-                        <TH className="pl-0">#</TH>
-                        <TH>Member</TH>
-                        <TH className="text-right">Orders</TH>
-                        <TH className="text-right">Spend</TH>
-                      </TR>
-                    </THead>
-                    <TBody>
-                      {entries.map((e, i) => (
-                        <TR key={e.member_id}>
-                          <TD className="pl-0 text-xs text-muted">{i + 1}</TD>
-                          <TD>
-                            <div className="font-medium text-fg">{e.member_name || '—'}</div>
-                            <div className="text-xs text-muted">
-                              {e.member_id}
-                              {e.phone ? ` · ${e.phone}` : ''}
-                            </div>
-                          </TD>
-                          <TD className="text-right tabular-nums text-muted">{e.orders}</TD>
-                          <TD className="text-right font-medium tabular-nums text-fg">
-                            {naira(e.amount)}
-                          </TD>
+                  <>
+                    <Table>
+                      <THead>
+                        <TR>
+                          <TH className="pl-0">#</TH>
+                          <TH>Member</TH>
+                          <TH className="text-right">Orders</TH>
+                          <TH className="text-right">Spend</TH>
                         </TR>
-                      ))}
-                    </TBody>
-                  </Table>
+                      </THead>
+                      <TBody>
+                        {pagedEntries.map((e, i) => (
+                          <TR key={e.member_id}>
+                            <TD className="pl-0 text-xs text-muted">{ticketOffset + i + 1}</TD>
+                            <TD>
+                              <div className="font-medium text-fg">{e.member_name || '—'}</div>
+                              <div className="text-xs text-muted">
+                                {e.member_id}
+                                {e.phone ? ` · ${e.phone}` : ''}
+                              </div>
+                            </TD>
+                            <TD className="text-right tabular-nums text-muted">{e.orders}</TD>
+                            <TD className="text-right font-medium tabular-nums text-fg">
+                              {naira(e.amount)}
+                            </TD>
+                          </TR>
+                        ))}
+                      </TBody>
+                    </Table>
+                    {entries.length > ticketPageSize && (
+                      <Pagination
+                        page={ticketPageSafe}
+                        pageCount={ticketPageCount}
+                        pageSize={ticketPageSize}
+                        pageSizeOptions={[10, 25, 50]}
+                        totalItems={entries.length}
+                        itemLabel="ticket holders"
+                        onPageChange={setTicketPage}
+                        onPageSizeChange={(next) => {
+                          setTicketPageSize(next)
+                          setTicketPage(1)
+                        }}
+                        disabled={spinning}
+                        flush
+                        className="mt-3 border-t border-line pt-3"
+                      />
+                    )}
+                  </>
                 )}
               </Card>
             </div>
