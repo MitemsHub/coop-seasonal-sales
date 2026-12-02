@@ -66,12 +66,6 @@ const FOOD_STATUS_SERIES = [
   { key: 'Delivered', label: 'Delivered', color: 'var(--success-solid)' },
 ]
 
-const EXHIBITION_STATUS_SERIES = [
-  { key: 'Pending', label: 'Pending', color: 'var(--warning-solid)' },
-  { key: 'Approved', label: 'Approved', color: 'var(--info-solid)' },
-  { key: 'Delivered', label: 'Delivered', color: 'var(--success-solid)' },
-]
-
 function fmtDate(iso) {
   if (!iso) return '—'
   try {
@@ -507,7 +501,10 @@ function ExhibitionDashboard({ loading, data }) {
               <BarChart
                 height={240}
                 data={statusChartData}
-                series={EXHIBITION_STATUS_SERIES.filter((s) => statusChartData.some((d) => d.label === s.key))}
+                // One series keyed to the row value. The old series were keyed
+                // by status name ('Pending', 'Approved', 'Delivered'), so every
+                // row read undefined and the bars sat at zero.
+                series={[{ key: 'orders', label: 'Orders', color: 'var(--chart-1)' }]}
                 formatValue={(v) => `${v} orders`}
               />
             )}
