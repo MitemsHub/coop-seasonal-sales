@@ -26,12 +26,21 @@
 // account. Nothing is deleted and the member never has to sign up again.
 //
 // To avoid leaking account existence, the "this member cannot receive a
-// code" paths (unknown ID, outside the portal cohort, no auth account) still
+// code" paths (unknown ID, outside the portal cohort, no email on file) still
 // return the same generic { ok: true } as a successful send, with the
 // concrete reason on the server console. A send that SUPABASE REJECTED is
 // different: that is reported back as an error, because answering "code sent"
 // for a mail that was never handed to SMTP is what hid this failure — the
 // member waited for an email the system had already failed to produce.
+//
+// A MISSING (or mismatched) AUTH ACCOUNT IS NOT ONE OF THOSE PATHS.
+// signInWithOtp({ shouldCreateUser: false }) answers 200 and sends nothing when
+// the address has no Supabase Auth user — no error to report, no mail to wait
+// for. Members whose auth account sits on their alternative email, or whose
+// account was cleaned up as stale, hit exactly that. This route therefore
+// makes sure a confirmed auth user exists for the member's PRIMARY address and
+// links it to their row before sending, so "code sent" is only ever said for a
+// send that really happened.
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { createClient as createDbClient } from '@/lib/supabaseServer'
@@ -41,15 +50,53 @@ import { validateSession } from '@/lib/validation'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-// Service-role client for the code send. The old anon-key call was being
-// silently rejected on the hosted Supabase project (no email arrived and the
-// SDK error was swallowed) — service-role sends skip the anonymous-key rate
-// limits and are the path the diagnosis doc verified as reaching GoTrue.
+// Service-role client for admin work (ensure/link the auth account) and as one
+// of the send paths below.
 const authServiceRole = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
   process.env.SUPABASE_SERVICE_ROLE_KEY,
   { auth: { persistSession: false, autoRefreshToken: false } }
 )
+
+// Anonymous client — the same kind the sign-up / sign-in code uses, and those
+// messages demonstrably reach members (docs/password-reset-deliverability-
+// diagnosis.md). The reset send tries this path first.
+const authAnon = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+  { auth: { persistSession: false, autoRefreshToken: false } }
+)
+
+// Send the 6-digit code. Three sends in order, each only if the one before it
+// returned an error: the anonymous client (the proven sign-in-code path), the
+// service-role client (same message, skips the anonymous send limits), then the
+// recovery template (reset wording, but Gmail has been discarding it). Every
+// step is logged so a silent failure cannot hide behind "code sent" again.
+async function sendResetCode(primary, mid, redirectTo) {
+  const options = {
+    shouldCreateUser: false,
+    data: { member_id: mid, reset_password: true },
+  }
+  const attempts = [
+    { via: 'sign-in code (anon)', run: () => authAnon.auth.signInWithOtp({ email: primary, options }) },
+    { via: 'sign-in code (service)', run: () => authServiceRole.auth.signInWithOtp({ email: primary, options }) },
+    { via: 'recovery code', run: () => authServiceRole.auth.resetPasswordForEmail(primary, { redirectTo }) },
+  ]
+
+  let lastError = null
+  for (const attempt of attempts) {
+    try {
+      const { error } = await attempt.run()
+      if (!error) return { sentVia: attempt.via, error: null }
+      lastError = error
+      console.warn(`[forgot-password] ${attempt.via} failed for ${mid}: ${error.message}`)
+    } catch (e) {
+      lastError = e
+      console.warn(`[forgot-password] ${attempt.via} crashed for ${mid}:`, e?.message || e)
+    }
+  }
+  return { sentVia: null, error: lastError }
+}
 
 // Resolves the URL-of-origin the member's browser sees, so the recovery
 // redirect (must be on Supabase's allow-list) points to a reachable page. Order:
@@ -74,31 +121,57 @@ function resolveSiteOrigin(request) {
   return ''
 }
 
-// An UNCONFIRMED account can make Supabase fall back to a confirmation LINK
-// instead of a 6-digit code — which is exactly the failure this flow must not
-// have. A member reaching this endpoint already has a password, so their
-// account is normally confirmed; if it isn't, confirm it in place first so the
-// message is guaranteed to be a code.
-// Never fatal: if the admin API hiccups we still attempt the send.
-async function ensureAccountConfirmed(authUserId) {
-  if (!authUserId) return
+// Find (or create) the confirmed auth user for the member's PRIMARY inbox and
+// link it to the member row. An UNCONFIRMED account can make Supabase fall back
+// to a confirmation LINK instead of a 6-digit code, and a missing account makes
+// the send a silent no-op — both are exactly the failures this flow must not
+// have. Never fatal: if the admin API hiccups we still attempt the send.
+async function ensureAuthAccount(member) {
+  const email = String(member?.email || '').trim().toLowerCase()
+  if (!email) return null
   try {
-    const { data, error } = await authServiceRole.auth.admin.getUserById(authUserId)
-    if (error) {
-      console.warn('[forgot-password] auth user lookup failed (proceeding):', error.message)
-      return
+    let user = null
+    let page = 1
+    const perPage = 1000
+    while (!user) {
+      const { data, error } = await authServiceRole.auth.admin.listUsers({ page, perPage })
+      if (error || !data?.users?.length) {
+        if (error) console.warn('[forgot-password] auth user list failed (proceeding):', error.message)
+        break
+      }
+      user = data.users.find((u) => (u.email || '').toLowerCase() === email)
+      if (data.users.length < perPage) break // last page
+      page += 1
+      if (page > 10) break
     }
-    if (data?.user?.email_confirmed_at) return
-    const { error: updErr } = await authServiceRole.auth.admin.updateUserById(authUserId, {
-      email_confirm: true,
-    })
-    if (updErr) {
-      console.warn('[forgot-password] could not confirm auth account (proceeding):', updErr.message)
-    } else {
-      console.log(`[forgot-password] confirmed previously unconfirmed account ${authUserId}`)
+
+    if (!user) {
+      const { data: created, error: createErr } = await authServiceRole.auth.admin.createUser({
+        email,
+        email_confirm: true,
+        user_metadata: { member_id: member.member_id },
+      })
+      if (createErr) {
+        console.warn('[forgot-password] could not create auth account (proceeding):', createErr.message)
+        return null
+      }
+      user = created?.user || null
+      console.log(`[forgot-password] created auth account for ${member.member_id} (${email})`)
+    } else if (!user.email_confirmed_at) {
+      const { error: updErr } = await authServiceRole.auth.admin.updateUserById(user.id, {
+        email_confirm: true,
+      })
+      if (updErr) {
+        console.warn('[forgot-password] could not confirm auth account (proceeding):', updErr.message)
+      } else {
+        console.log(`[forgot-password] confirmed previously unconfirmed account ${user.id}`)
+      }
     }
+
+    return user?.id || null
   } catch (e) {
-    console.warn('[forgot-password] confirm check crashed (proceeding):', e?.message || e)
+    console.warn('[forgot-password] auth account check crashed (proceeding):', e?.message || e)
+    return null
   }
 }
 
@@ -129,25 +202,33 @@ export async function POST(request) {
       console.error('[forgot-password] members lookup failed:', mErr.message)
       return NextResponse.json({ error: mErr.message }, { status: 500 })
     }
-    if (
-      !member ||
-      member.portal_enabled === false ||
-      !member.auth_user_id ||
-      !member.email
-    ) {
-      // Unknown member / not in the portal cohort / no auth account — never
-      // reveal which; the concrete reason is on the server console.
+    if (!member || member.portal_enabled === false || !member.email) {
+      // Unknown member / not in the portal cohort / no email — never reveal
+      // which; the concrete reason is on the server console.
       console.warn(
-        `[forgot-password] ${mid}: no reset code sent (${member ? (member.portal_enabled === false ? 'not in cohort' : member.auth_user_id ? 'missing email' : 'no auth account') : 'unknown member'})`
+        `[forgot-password] ${mid}: no reset code sent (${member ? (member.portal_enabled === false ? 'not in cohort' : 'missing email') : 'unknown member'})`
       )
       return NextResponse.json({ ok: true })
+    }
+
+    // The send must target a real auth user, or Supabase answers 200 and mails
+    // nothing (see the header). Create/confirm the account first, then keep the
+    // member row pointing at it so the password set at the end of this flow
+    // lands on the same account the member will sign in with.
+    const authUserId = (await ensureAuthAccount(member)) || member.auth_user_id || null
+    if (authUserId && authUserId !== member.auth_user_id) {
+      const { error: linkErr } = await db
+        .from('members')
+        .update({ auth_user_id: authUserId })
+        .eq('member_id', member.member_id)
+      if (linkErr) {
+        console.warn(`[forgot-password] could not link auth account for ${mid}:`, linkErr.message)
+      }
     }
 
     // Supabase only honours this if it is a full origin; without one we omit it
     // rather than refuse to send the code (the member types it anyway).
     const redirectTo = siteOrigin ? `${siteOrigin}/reset-password` : undefined
-
-    await ensureAccountConfirmed(member.auth_user_id)
 
     const primary = String(member.email).trim().toLowerCase()
 
@@ -161,7 +242,7 @@ export async function POST(request) {
     // quota and made the code that mattered arrive late or not at all.
     // Restore the copy only if the budget is raised in the Supabase dashboard
     // (Authentication → Rate limits → Email send rate limit).
-    // DELIVERY: sign-in OTP first, recovery template second.
+    // DELIVERY: sign-in OTP first, recovery template last (see sendResetCode).
     // Login codes from this project reach Gmail every time, while mail sent
     // through the recovery template from the same SMTP host is dropped
     // silently (docs/password-reset-deliverability-diagnosis.md). A member who
@@ -170,22 +251,7 @@ export async function POST(request) {
     // reset wording comes back on its own once mailbox reputation allows it.
     // /verify-otp tries both token types, so which path ran never reaches the
     // member.
-    let sentVia = 'sign-in code'
-    let { error: otpError } = await authServiceRole.auth.signInWithOtp({
-      email: primary,
-      options: {
-        shouldCreateUser: false,
-        data: { member_id: mid, reset_password: true },
-      },
-    })
-    if (otpError) {
-      console.warn(
-        `[forgot-password] sign-in code path failed for ${mid} (${member.email}): ${otpError.message} — trying recovery template`
-      )
-      const recovery = await authServiceRole.auth.resetPasswordForEmail(primary, { redirectTo })
-      otpError = recovery.error
-      sentVia = 'recovery code'
-    }
+    const { sentVia, error: otpError } = await sendResetCode(primary, mid, redirectTo)
 
     if (otpError) {
       console.error(
