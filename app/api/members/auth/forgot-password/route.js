@@ -58,44 +58,28 @@ const authServiceRole = createClient(
   { auth: { persistSession: false, autoRefreshToken: false } }
 )
 
-// Anonymous client — the same kind the sign-up / sign-in code uses, and those
-// messages demonstrably reach members (docs/password-reset-deliverability-
-// diagnosis.md). The reset send tries this path first.
-const authAnon = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-  { auth: { persistSession: false, autoRefreshToken: false } }
-)
-
-// Send the 6-digit code. Three sends in order, each only if the one before it
-// returned an error: the anonymous client (the proven sign-in-code path), the
-// service-role client (same message, skips the anonymous send limits), then the
-// recovery template (reset wording, but Gmail has been discarding it). Every
-// step is logged so a silent failure cannot hide behind "code sent" again.
+// Send the 6-digit code through the recovery flow — the only send path left.
+// The sign-in-code attempts (anonymous, then service-role signInWithOtp) ran
+// first here for months on the theory that login codes reach members; a live
+// send to a real member returned a 200 for the route while both of those
+// attempts errored and only this recovery send was accepted by Supabase, so
+// they are gone rather than standing in front of the send that works. GoTrue
+// hands the recovery template {{ .Token }} — the 6-digit code, not the link —
+// and /verify-otp checks it as type 'recovery'.
+// A rejected send is logged with its Supabase code and status (see POST) so it
+// can never hide behind a "code sent" message again.
 async function sendResetCode(primary, mid, redirectTo) {
-  const options = {
-    shouldCreateUser: false,
-    data: { member_id: mid, reset_password: true },
-  }
-  const attempts = [
-    { via: 'sign-in code (anon)', run: () => authAnon.auth.signInWithOtp({ email: primary, options }) },
-    { via: 'sign-in code (service)', run: () => authServiceRole.auth.signInWithOtp({ email: primary, options }) },
-    { via: 'recovery code', run: () => authServiceRole.auth.resetPasswordForEmail(primary, { redirectTo }) },
-  ]
-
-  let lastError = null
-  for (const attempt of attempts) {
-    try {
-      const { error } = await attempt.run()
-      if (!error) return { sentVia: attempt.via, error: null }
-      lastError = error
-      console.warn(`[forgot-password] ${attempt.via} failed for ${mid}: ${error.message}`)
-    } catch (e) {
-      lastError = e
-      console.warn(`[forgot-password] ${attempt.via} crashed for ${mid}:`, e?.message || e)
+  try {
+    const { error } = await authServiceRole.auth.resetPasswordForEmail(primary, { redirectTo })
+    if (error) {
+      console.warn(`[forgot-password] recovery code failed for ${mid}: ${error.message}`)
+      return { sentVia: null, error }
     }
+    return { sentVia: 'recovery code', error: null }
+  } catch (e) {
+    console.warn(`[forgot-password] recovery code crashed for ${mid}:`, e?.message || e)
+    return { sentVia: null, error: e }
   }
-  return { sentVia: null, error: lastError }
 }
 
 // Resolves the URL-of-origin the member's browser sees, so the recovery
@@ -242,15 +226,9 @@ export async function POST(request) {
     // quota and made the code that mattered arrive late or not at all.
     // Restore the copy only if the budget is raised in the Supabase dashboard
     // (Authentication → Rate limits → Email send rate limit).
-    // DELIVERY: sign-in OTP first, recovery template last (see sendResetCode).
-    // Login codes from this project reach Gmail every time, while mail sent
-    // through the recovery template from the same SMTP host is dropped
-    // silently (docs/password-reset-deliverability-diagnosis.md). A member who
-    // never receives a code cannot reset anything, so the proven path runs
-    // first; the recovery template is still attempted as a fallback so the
-    // reset wording comes back on its own once mailbox reputation allows it.
-    // /verify-otp tries both token types, so which path ran never reaches the
-    // member.
+    // DELIVERY: one send only, the recovery code (see sendResetCode). The
+    // sign-in-code fallbacks that used to run first were removed after a live
+    // send showed they error while this send is accepted.
     const { sentVia, error: otpError } = await sendResetCode(primary, mid, redirectTo)
 
     if (otpError) {
