@@ -12,7 +12,7 @@ import DraggableModal from './DraggableModal'
 import Button from './ui/Button'
 
 const naira = (n) => `NGN ${Number(n || 0).toLocaleString()}`
-const newItem = () => ({ key: Math.random().toString(36).slice(2), name: '', qty: '1', price: '' })
+const newItem = () => ({ key: Math.random().toString(36).slice(2), lineId: 0, vendorId: '', vendorName: '', name: '', qty: '1', price: '' })
 const PAYMENTS = ['Savings', 'Loan']
 const CATEGORY_LABELS = { A: 'Active', R: 'Retiree', P: 'Pensioner', E: 'Coop Staff' }
 const SAVINGS_LOAN_ERROR = 'This member has an outstanding loan. Savings cannot be used — choose Loan.'
@@ -97,11 +97,15 @@ export default function CounterInvoiceModal({ open, onClose, onCreated, mode = '
     setVendorResults([])
     if (editing) {
       const firstLine = order.lines?.[0]
+      const stands = Array.isArray(order.per_vendor) ? order.per_vendor.filter((v) => Number(v?.vendor_id) > 0) : []
       setVendor(
         firstLine
           ? {
               id: firstLine.vendor_id,
-              name: order.per_vendor?.[0]?.vendor_name || 'Vendor',
+              name:
+                stands.length > 1
+                  ? `${stands.length} vendor stands`
+                  : stands[0]?.vendor_name || firstLine.vendor_name || 'Vendor',
               branch: order.branch_name || '',
               cycle: order.cycle_name || '',
             }
@@ -118,6 +122,9 @@ export default function CounterInvoiceModal({ open, onClose, onCreated, mode = '
           l
             ? {
                 key: `line-${l.id ?? i}`,
+                lineId: Number(l.id ?? 0),
+                vendorId: String(l.vendor_id ?? ''),
+                vendorName: l.vendor_name || '',
                 name: l.product_name || '',
                 qty: String(l.qty ?? 1),
                 price: String(l.final_price ?? l.vendor_price ?? ''),
@@ -252,6 +259,18 @@ export default function CounterInvoiceModal({ open, onClose, onCreated, mode = '
     }
   }, [open, isAdmin, member?.member_id, order?.cycle_id, vendor?.cycle_id])
 
+  // A member can shop several stands on one order. Every existing line stays
+  // with the stand it came from; a line the desk adds has to say which stand.
+  const orderVendors = useMemo(() => {
+    const list = Array.isArray(order?.per_vendor) ? order.per_vendor : []
+    return list
+      .filter((v) => Number(v?.vendor_id) > 0)
+      .map((v) => ({ id: Number(v.vendor_id), name: v.vendor_name || `Stand ${v.vendor_id}` }))
+  }, [order])
+  const mixedVendors = orderVendors.length > 1
+  const vendorNameOf = (row) =>
+    row?.vendorName || orderVendors.find((v) => v.id === Number(row?.vendorId))?.name || ''
+
   const totals = useMemo(() => {
     let qty = 0
     let principal = 0
@@ -269,7 +288,11 @@ export default function CounterInvoiceModal({ open, onClose, onCreated, mode = '
 
   const updateItem = (key, patch) =>
     setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)))
-  const addItem = () => setItems((prev) => [...prev, newItem()])
+  const addItem = () =>
+    setItems((prev) => [
+      ...prev,
+      { ...newItem(), vendorId: mixedVendors ? '' : String(orderVendors[0]?.id ?? '') },
+    ])
   const removeItem = (key) => setItems((prev) => (prev.length > 1 ? prev.filter((it) => it.key !== key) : prev))
 
   const submit = async () => {
@@ -295,6 +318,8 @@ export default function CounterInvoiceModal({ open, onClose, onCreated, mode = '
         name: String(it.name || '').trim(),
         qty: Math.trunc(Number(it.qty || 0)),
         price: Math.trunc(Number(it.price || 0)),
+        line_id: it.lineId || null,
+        vendor_id: Number(it.vendorId) || null,
       }))
       .filter((it) => it.name || it.qty > 0 || it.price > 0)
     if (cleaned.length === 0) {
@@ -311,6 +336,10 @@ export default function CounterInvoiceModal({ open, onClose, onCreated, mode = '
     }
     if (cleaned.some((it) => it.price < 0)) {
       setError('Price cannot be negative.')
+      return
+    }
+    if (mixedVendors && cleaned.some((it) => !it.line_id && !it.vendor_id)) {
+      setError('Choose the stand for each new item.')
       return
     }
 
@@ -599,6 +628,12 @@ export default function CounterInvoiceModal({ open, onClose, onCreated, mode = '
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Items</h3>
               <span className="text-chips text-muted">{totals.qty} item{totals.qty === 1 ? '' : 's'}</span>
             </div>
+            {mixedVendors && (
+              <p className="mb-2 text-chips text-muted">
+                This order was shared by several stands. Each item stays with the stand it came from — pick a
+                stand for anything new.
+              </p>
+            )}
             <div className="hidden overflow-x-auto rounded-xl border border-line-strong sm:block">
               <table className="w-full min-w-[520px] text-sm">
                 <thead className="border-b border-line-strong bg-subtle/70 text-[11px] uppercase tracking-wide text-muted">
@@ -625,6 +660,24 @@ export default function CounterInvoiceModal({ open, onClose, onCreated, mode = '
                             aria-label={`Item ${idx + 1} name`}
                             className={inputCls}
                           />
+                          {mixedVendors &&
+                            (it.lineId ? (
+                              <p className="mt-0.5 truncate text-[11px] text-muted">{vendorNameOf(it)}</p>
+                            ) : (
+                              <select
+                                value={it.vendorId}
+                                onChange={(e) => updateItem(it.key, { vendorId: e.target.value })}
+                                aria-label={`Item ${idx + 1} stand`}
+                                className="mt-1 w-full rounded-lg border border-line bg-surface px-1.5 py-1 text-[11px] text-fg focus:border-brand focus:outline-none"
+                              >
+                                <option value="">Stand…</option>
+                                {orderVendors.map((v) => (
+                                  <option key={v.id} value={v.id}>
+                                    {v.name}
+                                  </option>
+                                ))}
+                              </select>
+                            ))}
                         </td>
                         <td className="px-2 py-1.5">
                           <input
@@ -701,6 +754,30 @@ export default function CounterInvoiceModal({ open, onClose, onCreated, mode = '
                         className={inputCls}
                       />
                     </div>
+                    {mixedVendors && (
+                      <div className="mt-2">
+                        <label className="mb-1 block text-[11px] font-medium text-subtext" htmlFor={`item-stand-${it.key}`}>
+                          Stand
+                        </label>
+                        {it.lineId ? (
+                          <p className="text-sm text-fg">{vendorNameOf(it)}</p>
+                        ) : (
+                          <select
+                            id={`item-stand-${it.key}`}
+                            value={it.vendorId}
+                            onChange={(e) => updateItem(it.key, { vendorId: e.target.value })}
+                            className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-fg focus:border-brand focus:outline-none"
+                          >
+                            <option value="">Choose stand…</option>
+                            {orderVendors.map((v) => (
+                              <option key={v.id} value={v.id}>
+                                {v.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    )}
                     <div className="mt-2 grid grid-cols-2 gap-2">
                       <div>
                         <label className="mb-1 block text-[11px] font-medium text-subtext" htmlFor={`item-qty-${it.key}`}>

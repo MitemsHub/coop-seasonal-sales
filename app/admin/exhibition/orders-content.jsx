@@ -455,9 +455,9 @@ export default function ExhibitionOrdersContent({ status = 'Pending' }) {
   const canRollback = status === 'Confirmed' || status === 'Approved'
   const rollbackLabel = status === 'Confirmed' ? 'Roll back to approved' : 'Roll back to pending'
   // Counter invoices (vendor- or admin-captured) can be corrected while they
-  // are still pending. Storefront orders are excluded: their lines point at
-  // catalogue products and stock reservations.
-  const canEditRow = (o) => status === 'Pending' && o.source !== 'storefront'
+  // are still pending — shop orders and invoices shared by several stands too.
+  // A shop line keeps its product, stock and stand when it is saved.
+  const canEditRow = () => status === 'Pending'
 
   const actOnOrder = (value, o) => {
     if (!value) return
@@ -500,7 +500,7 @@ export default function ExhibitionOrdersContent({ status = 'Pending' }) {
   const statusInfo = {
     Pending: {
       label: 'Decision queue',
-      copy: 'Shop orders and manual invoices waiting for approval. Edit a counter invoice before it is cleared.',
+      copy: 'Shop orders and manual invoices waiting for approval. Edit any pending order — one stand or several — before it is cleared.',
       tone: 'border-warning-border bg-warning-bg/40 text-warning-fg',
       icon: Clock,
     },

@@ -1,16 +1,26 @@
 // app/api/admin/exhibition/orders/[id]/route.js
-// PATCH /api/admin/exhibition/orders/:id — edit a pending counter invoice.
+// PATCH /api/admin/exhibition/orders/:id — edit a pending exhibition order.
 //
-// Editing replaces the invoice's items and (optionally) its payment method.
-// The exposure RPC sums every order including this one, so the edit only asks
-// it to cover the INCREASE: what was already reserved stays reserved, and a
-// smaller invoice needs no check at all. Switching between Savings and Loan is
-// refused — the old reservation would still count against the new method, so
-// the correct fix there is to cancel and raise a fresh invoice.
+// This used to cover counter invoices only, from one stand. A member's shop
+// order and an invoice shared by several stands are just as fixable: the desk
+// keys quantities and prices, and the order keeps each line with the stand it
+// belongs to. What the edit must never do is leave the member's exposure, the
+// stands' payables or the catalogue's stock disagreeing with the lines, so all
+// of it happens in one transaction.
+//
+// Interest is recomputed from the season's rate, and Savings/Loan cannot be
+// switched here — the old reservation would still count against the new method,
+// so the correct fix there is to cancel and raise a fresh order.
 import { NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabaseServer'
 import { logExhibitionAudit } from '@/lib/exhibitionAudit'
 import { validateSession } from '@/lib/validation'
+import { transactionalQuery } from '@/lib/directDb'
+import {
+  recalcOrderTotals,
+  releaseStock,
+  reserveStock,
+  syncVendorPayables,
+} from '@/lib/exhibitionOrderLines'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -51,7 +61,7 @@ export async function PATCH(req, { params }) {
     const rawItems = Array.isArray(body?.items) ? body.items : []
     if (rawItems.length === 0) return NextResponse.json({ ok: false, error: 'Add at least one item.' }, { status: 400 })
     if (rawItems.length > MAX_ITEMS) {
-      return NextResponse.json({ ok: false, error: `An invoice can hold at most ${MAX_ITEMS} items.` }, { status: 400 })
+      return NextResponse.json({ ok: false, error: `An order can hold at most ${MAX_ITEMS} items.` }, { status: 400 })
     }
 
     const items = []
@@ -67,219 +77,244 @@ export async function PATCH(req, { params }) {
       if (!Number.isFinite(price) || price < 0) {
         return NextResponse.json({ ok: false, error: `Price for "${name}" cannot be negative.` }, { status: 400 })
       }
-      items.push({ name, note, qty, price, amount: qty * price })
+      items.push({
+        name,
+        note,
+        qty,
+        price,
+        lineId: wholeNumber(raw?.line_id) || 0,
+        vendorId: wholeNumber(raw?.vendor_id) || 0,
+      })
     }
 
-    const principal = items.reduce((sum, i) => sum + i.amount, 0)
-    if (principal <= 0) return NextResponse.json({ ok: false, error: 'The invoice total must be more than zero.' }, { status: 400 })
+    const principal = items.reduce((sum, i) => sum + i.qty * i.price, 0)
+    if (principal <= 0) return NextResponse.json({ ok: false, error: 'The order total must be more than zero.' }, { status: 400 })
     if (principal > MAX_PRINCIPAL) {
-      return NextResponse.json({ ok: false, error: 'That total is too large for one invoice.' }, { status: 400 })
+      return NextResponse.json({ ok: false, error: 'That total is too large for one order.' }, { status: 400 })
     }
 
-    const supabase = createClient()
-    const { data: order, error: oErr } = await supabase
-      .from('exhibition_orders')
-      .select('*')
-      .eq('id', id)
-      .maybeSingle()
-    if (oErr) return NextResponse.json({ ok: false, error: oErr.message }, { status: 500 })
-    if (!order) return NextResponse.json({ ok: false, error: 'Invoice not found' }, { status: 404 })
-    if (order.status !== 'Pending') {
-      return NextResponse.json({ ok: false, error: 'Only pending invoices can be edited. Cancel this one and raise a new invoice.' }, { status: 409 })
-    }
-    const source = String(order.source || 'counter')
-    if (source !== 'counter' && source !== 'admin') {
-      return NextResponse.json({ ok: false, error: 'Only counter invoices can be edited here.' }, { status: 409 })
-    }
+    const actor = String(session.claims?.email || session.claims?.sub || 'admin')
 
-    const oldPayment = String(order.payment_option || 'Savings')
-    if (
-      (oldPayment === 'Savings' && paymentOption === 'Loan') ||
-      (oldPayment === 'Loan' && paymentOption === 'Savings')
-    ) {
-      return NextResponse.json(
-        { ok: false, error: 'Switching between Savings and Loan needs a new invoice. Cancel this one instead.' },
-        { status: 409 }
-      )
-    }
-
-    const { data: lines, error: lErr } = await supabase
-      .from('exhibition_order_lines')
-      .select('id, vendor_id, product_name, sku, unit, vendor_price, final_price, qty, amount, note')
-      .eq('order_id', id)
-      .order('id')
-    if (lErr) return NextResponse.json({ ok: false, error: lErr.message }, { status: 500 })
-    if (!lines?.length) return NextResponse.json({ ok: false, error: 'This invoice has no items to edit.' }, { status: 409 })
-    const vendorIds = [...new Set(lines.map((l) => Number(l.vendor_id)))]
-    if (vendorIds.length !== 1) {
-      return NextResponse.json({ ok: false, error: 'This invoice spans several vendors and cannot be edited here.' }, { status: 409 })
-    }
-    const vendorId = vendorIds[0]
-
-    const { data: cycle, error: cErr } = await supabase
-      .from('exhibition_cycles')
-      .select('id, status, ends_at, loan_interest_rate_pct, exh_loan_cap_include_interest')
-      .eq('id', order.cycle_id)
-      .maybeSingle()
-    if (cErr) return NextResponse.json({ ok: false, error: cErr.message }, { status: 500 })
-    if (!cycle) return NextResponse.json({ ok: false, error: 'Exhibition season not found' }, { status: 404 })
-    if (cycle.status !== 'active') {
-      return NextResponse.json({ ok: false, error: 'This exhibition season is closed; its invoices can no longer be edited.' }, { status: 409 })
-    }
-
-    // A paid vendor payable locks the invoice: changing it would leave the
-    // payout disagreeing with the order, so refuse before touching anything.
-    const { data: payRows } = await supabase
-      .from('exhibition_vendor_payment_status')
-      .select('id, paid')
-      .eq('order_id', id)
-      .limit(1)
-    const payRow = payRows?.[0] || null
-    if (payRow?.paid) {
-      return NextResponse.json(
-        { ok: false, error: 'This vendor payable has already been paid; the invoice can no longer change.' },
-        { status: 409 }
-      )
-    }
-
-    const loanRatePct = Math.max(0, Number(cycle.loan_interest_rate_pct ?? 0))
-    const interest = paymentOption === 'Loan' ? Math.round((principal * loanRatePct) / 100) : 0
-    const total = principal + interest
-    const includeInterest = cycle.exh_loan_cap_include_interest !== false
-
-    const oldPrincipal = lines.reduce((sum, l) => sum + Number(l.amount || 0), 0)
-    const oldTotal = Number(order.total_amount || 0)
-    // Cash reserves nothing; Savings reserves its total; Loan reserves the
-    // total (or the principal when the season excludes interest from the cap).
-    const capOf = (pay, p, t) => (pay === 'Loan' ? (includeInterest ? t : p) : pay === 'Savings' ? t : 0)
-    const oldCap = capOf(oldPayment, oldPrincipal, oldTotal)
-    const newCap = capOf(paymentOption, principal, total)
-    const delta = newCap - oldCap
-
-    if (delta > 0) {
-      const { data: exposure, error: expErr } = await supabase.rpc('check_exhibition_exposure_atomic', {
-        p_member_id: order.member_id,
-        p_payment_option: paymentOption,
-        p_total_amount: delta,
-        p_cycle_id: order.cycle_id,
-      })
-      if (expErr) return NextResponse.json({ ok: false, error: expErr.message }, { status: 500 })
-      if (!exposure?.ok) {
-        return NextResponse.json(
-          { ok: false, error: exposure?.error || 'This edit would exceed the member\'s limit.' },
-          { status: 400 }
-        )
+    const outcome = await transactionalQuery(id, async (q) => {
+      // Every refusal below rolls the transaction back before answering, so a
+      // rejected edit leaves nothing half-written.
+      const abort = async (error, status = 400) => {
+        await q('ROLLBACK')
+        return { error, status }
       }
-    }
 
-    const now = new Date().toISOString()
-    const { data: updated, error: upErr } = await supabase
-      .from('exhibition_orders')
-      .update({
-        payment_option: paymentOption,
-        total_qty: items.reduce((sum, i) => sum + i.qty, 0),
-        total_amount: total,
-        last_edited_at: now,
-        last_edited_by_role: 'admin',
-        last_edited_by_code: String(session.claims?.email || session.claims?.sub || 'admin'),
-        edit_count: Number(order.edit_count || 0) + 1,
-        updated_at: now,
-      })
-      .eq('id', id)
-      .eq('status', 'Pending')
-      .select('id')
-    if (upErr) {
-      const code = String(upErr.code || '')
-      if (code === '42703' || code === 'PGRST204') {
-        return NextResponse.json(
-          { ok: false, error: 'The counter-invoice migration has not been applied yet (migrations/exhibition-counter-invoices.sql).' },
-          { status: 500 }
-        )
+      const { rows: orderRows } = await q(
+        `SELECT id, order_id, status, cycle_id, member_id, source, payment_option, total_amount
+           FROM public.exhibition_orders
+          WHERE id = $1
+          FOR UPDATE`,
+        [id]
+      )
+      const order = orderRows[0]
+      if (!order) return abort('Order not found', 404)
+      if (String(order.status) !== 'Pending') {
+        return abort('Only pending orders can be edited. Cancel this one and raise a new order.', 409)
       }
-      return NextResponse.json({ ok: false, error: upErr.message }, { status: 500 })
-    }
-    if (!updated?.length) {
-      return NextResponse.json({ ok: false, error: 'This invoice changed while you were editing it. Reload and try again.' }, { status: 409 })
-    }
 
-    // Replace the lines. Keep the old rows so a failed insert can be undone.
-    const { error: delErr } = await supabase.from('exhibition_order_lines').delete().eq('order_id', id)
-    if (delErr) return NextResponse.json({ ok: false, error: delErr.message }, { status: 500 })
+      const { rows: oldLines } = await q(
+        `SELECT id, vendor_id, product_id, product_name, sku, unit, vendor_price, final_price, qty, amount, note
+           FROM public.exhibition_order_lines
+          WHERE order_id = $1
+          ORDER BY id
+          FOR UPDATE`,
+        [id]
+      )
+      if (!oldLines.length) return abort('This order has no items to edit.', 409)
 
-    const { error: insErr } = await supabase.from('exhibition_order_lines').insert(
-      items.map((i) => ({
-        order_id: id,
-        vendor_id: vendorId,
-        product_name: i.name,
-        sku: '',
-        unit: 'each',
-        vendor_price: i.price,
-        final_price: i.price,
-        qty: i.qty,
-        amount: i.amount,
-        note: i.note,
-      }))
-    )
-    if (insErr) {
-      // Put the invoice back the way it was rather than leaving it itemless.
-      await supabase
-        .from('exhibition_orders')
-        .update({
-          payment_option: oldPayment,
-          total_qty: Number(order.total_qty || 0),
-          total_amount: oldTotal,
-          last_edited_at: order.last_edited_at || null,
-          last_edited_by_role: order.last_edited_by_role || '',
-          last_edited_by_code: order.last_edited_by_code || '',
-          edit_count: Number(order.edit_count || 0),
+      // A paid payable locks the order: changing it would leave the payout
+      // disagreeing with the order, so refuse before touching anything.
+      const { rows: payRows } = await q(
+        `SELECT id, vendor_id, paid FROM public.exhibition_vendor_payment_status WHERE order_id = $1`,
+        [id]
+      )
+      if (payRows.some((p) => p.paid)) {
+        return abort('A payout for this order is already marked paid, so its items can no longer change.', 409)
+      }
+
+      const { rows: cycleRows } = await q(
+        `SELECT id, status, loan_interest_rate_pct, exh_loan_cap_include_interest
+           FROM public.exhibition_cycles
+          WHERE id = $1`,
+        [order.cycle_id]
+      )
+      const cycle = cycleRows[0]
+      if (!cycle) return abort('Exhibition season not found', 404)
+      if (String(cycle.status) !== 'active') {
+        return abort('This exhibition season is closed; its orders can no longer be edited.', 409)
+      }
+
+      const oldPayment = String(order.payment_option || 'Savings')
+      if (oldPayment !== paymentOption) {
+        return abort('Switching between Savings and Loan needs a new order. Cancel this one instead.', 409)
+      }
+
+      const byLineId = new Map(oldLines.map((l) => [Number(l.id), l]))
+      const standsOnOrder = [...new Set(oldLines.map((l) => Number(l.vendor_id)).filter((n) => n > 0))]
+
+      const rows = []
+      for (const item of items) {
+        const source = item.lineId ? byLineId.get(Number(item.lineId)) : null
+        const vendorId =
+          Number(item.vendorId || source?.vendor_id || (standsOnOrder.length === 1 ? standsOnOrder[0] : 0)) || 0
+        if (!vendorId) return abort(`Choose the stand for “${item.name}”.`, 400)
+
+        // A catalogue line keeps its product, SKU and unit wherever the desk
+        // only changes quantity or price. Hiding the price would silently move
+        // the stand's payout, so when the price does change the stand's price
+        // follows it.
+        const sourcePrice = source ? Number(source.final_price ?? source.vendor_price ?? 0) : null
+        const vendorPrice = source && sourcePrice === item.price ? Number(source.vendor_price ?? item.price) : item.price
+
+        rows.push({
+          vendor_id: vendorId,
+          product_id: source?.product_id ?? null,
+          product_name: item.name,
+          sku: source?.sku || '',
+          unit: source?.unit || 'each',
+          vendor_price: vendorPrice,
+          final_price: item.price,
+          qty: item.qty,
+          amount: item.qty * item.price,
+          note: item.note || source?.note || '',
         })
-        .eq('id', id)
-      await supabase.from('exhibition_order_lines').insert(
-        lines.map((l) => ({
-          order_id: id,
-          vendor_id: l.vendor_id,
-          product_name: l.product_name,
-          sku: l.sku || '',
-          unit: l.unit || 'each',
-          vendor_price: l.vendor_price,
-          final_price: l.final_price,
-          qty: l.qty,
-          amount: l.amount,
-          note: l.note || '',
-        }))
-      )
-      return NextResponse.json({ ok: false, error: insErr.message || 'Failed to save the invoice items' }, { status: 500 })
-    }
+      }
 
-    // The vendor is paid the principal, so their payable follows the edit.
-    if (payRow) {
-      await supabase.from('exhibition_vendor_payment_status').update({ amount: principal }).eq('id', payRow.id)
-    } else {
-      await supabase.from('exhibition_vendor_payment_status').insert({
-        cycle_id: order.cycle_id,
-        vendor_id: vendorId,
-        order_id: id,
-        amount: principal,
-        paid: false,
-      })
+      const vendorIds = [...new Set(rows.map((r) => r.vendor_id))]
+      const { rows: knownVendors } = await q(
+        `SELECT id FROM public.exhibition_vendors WHERE id = ANY($1::bigint[])`,
+        [vendorIds]
+      )
+      const knownIds = new Set(knownVendors.map((v) => Number(v.id)))
+      if (vendorIds.some((v) => !knownIds.has(Number(v)))) return abort('That vendor stand no longer exists.', 400)
+
+      const oldPrincipal = oldLines.reduce((sum, l) => sum + Number(l.amount || 0), 0)
+      const oldTotal = Number(order.total_amount || 0)
+      const ratePct = paymentOption === 'Loan' ? Math.max(0, Number(cycle.loan_interest_rate_pct ?? 0)) : 0
+      const newPrincipal = rows.reduce((sum, r) => sum + r.amount, 0)
+      const interest = Math.round((newPrincipal * ratePct) / 100)
+      const newTotal = newPrincipal + interest
+
+      // Cash reserves nothing; Savings reserves its total; Loan reserves the
+      // total (or the principal when the season excludes interest from the cap).
+      // Only the increase has to clear the member's limit.
+      const includeInterest = cycle.exh_loan_cap_include_interest !== false
+      const capOf = (pay, p, t) => (pay === 'Loan' ? (includeInterest ? t : p) : pay === 'Savings' ? t : 0)
+      const delta = capOf(paymentOption, newPrincipal, newTotal) - capOf(oldPayment, oldPrincipal, oldTotal)
+      if (delta > 0) {
+        const { rows: exposureRows } = await q(
+          `SELECT public.check_exhibition_exposure_atomic($1, $2, $3, $4) AS e`,
+          [order.member_id, paymentOption, delta, order.cycle_id]
+        )
+        const exposure = exposureRows[0]?.e
+        if (!exposure?.ok) {
+          return abort(exposure?.error || 'This edit would exceed the member’s limit.', 400)
+        }
+      }
+
+      // Stock follows the saved quantities: the old lines give their units
+      // back, the new lines take theirs. A catalogue line the desk leaves alone
+      // nets to zero, so an edit only moves what actually changed.
+      try {
+        await releaseStock(q, oldLines)
+        await q(`DELETE FROM public.exhibition_order_lines WHERE order_id = $1`, [id])
+        for (const row of rows) {
+          await q(
+            `INSERT INTO public.exhibition_order_lines
+               (order_id, vendor_id, product_id, product_name, sku, unit, vendor_price, final_price, qty, amount, note)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+            [
+              id,
+              row.vendor_id,
+              row.product_id,
+              row.product_name,
+              row.sku,
+              row.unit,
+              row.vendor_price,
+              row.final_price,
+              row.qty,
+              row.amount,
+              row.note,
+            ]
+          )
+        }
+        await reserveStock(q, rows)
+      } catch (stockErr) {
+        const msg = String(stockErr?.message || '')
+        if (/stock|oversell|quantity/i.test(msg)) {
+          return abort('There is not enough stock left for one of these items.', 400)
+        }
+        throw stockErr
+      }
+
+      const totals = await recalcOrderTotals(q, id, paymentOption, ratePct)
+
+      await q(
+        `UPDATE public.exhibition_orders
+            SET payment_option = $2,
+                last_edited_at = NOW(),
+                last_edited_by_role = 'admin',
+                last_edited_by_code = $3,
+                edit_count = COALESCE(edit_count, 0) + 1,
+                updated_at = NOW()
+          WHERE id = $1`,
+        [id, paymentOption, actor]
+      )
+
+      // A line added from a stand that had nothing on this order needs its own
+      // payable row before the per-stand totals are written.
+      await q(
+        `INSERT INTO public.exhibition_vendor_payment_status (cycle_id, vendor_id, order_id, amount, paid)
+         SELECT $1, s.vendor_id, $2, s.amount, FALSE
+           FROM (SELECT vendor_id, COALESCE(SUM(amount), 0)::bigint AS amount
+                   FROM public.exhibition_order_lines
+                  WHERE order_id = $2
+                  GROUP BY vendor_id) s
+          WHERE NOT EXISTS (
+            SELECT 1 FROM public.exhibition_vendor_payment_status p
+             WHERE p.order_id = $2 AND p.vendor_id = s.vendor_id
+          )`,
+        [order.cycle_id, id]
+      )
+      await syncVendorPayables(q, id)
+
+      await q('COMMIT')
+
+      return {
+        ok: true,
+        order_id: order.order_id,
+        total: Number(totals.total),
+        principal: Number(totals.principal),
+        interest: Number(totals.total) - Number(totals.principal),
+        payment_option: paymentOption,
+        stands: vendorIds.length,
+      }
+    })
+
+    if (outcome?.error) {
+      return NextResponse.json({ ok: false, error: outcome.error }, { status: outcome.status || 400 })
     }
 
     await logExhibitionAudit([id], {
-      action: 'Invoice edited',
+      action: 'Order edited',
       actorType: 'admin',
       actorLabel: 'System admin',
-      note: `Updated at the admin desk · ${oldPayment} → ${paymentOption}`,
+      note: `Updated at the admin desk · ${outcome.stands} stand${outcome.stands === 1 ? '' : 's'} · ${outcome.payment_option}`,
     })
 
-    return NextResponse.json({
-      ok: true,
-      order_id: order.order_id,
-      total,
-      principal,
-      interest,
-      payment_option: paymentOption,
-    })
+    return NextResponse.json(outcome)
   } catch (e) {
-    return NextResponse.json({ ok: false, error: e.message || 'Failed to update the invoice' }, { status: 500 })
+    const code = String(e?.code || '')
+    if (code === '42703' || code === 'PGRST204') {
+      return NextResponse.json(
+        { ok: false, error: 'The counter-invoice migration has not been applied yet (migrations/exhibition-counter-invoices.sql).' },
+        { status: 500 }
+      )
+    }
+    return NextResponse.json({ ok: false, error: e.message || 'Failed to update the order' }, { status: 500 })
   }
 }
