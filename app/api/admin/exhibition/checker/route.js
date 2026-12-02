@@ -51,7 +51,6 @@ function dayLabel(ymd) {
 // the opening (pre-season test entries) has no season day — null, labelled
 // rather than borrowing a number.
 function seasonDayNumber(dateKey, seasonFirstKey) {
-  if (!dateKey || !seasonFirstKey) return null
   const start = Date.parse(`${seasonFirstKey}T00:00:00Z`)
   const day = Date.parse(`${dateKey}T00:00:00Z`)
   if (!Number.isFinite(start) || !Number.isFinite(day)) return null
@@ -289,9 +288,9 @@ export async function GET(request) {
     const days = [...byDay.values()]
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
       .map((d, index) => ({
-        // Season day (opening day = Day 1). Cycles without a start date fall
-        // back to the old sequence so the ledger still numbers its rows.
-        day: seasonDayNumber(d.date, seasonFirstDay) ?? (seasonFirstDay ? null : index + 1),
+        // Season day (opening day = Day 1); a pre-season date has none. A cycle
+        // without a start date keeps the old row sequence so it still numbers.
+        day: seasonFirstDay ? seasonDayNumber(d.date, seasonFirstDay) : index + 1,
         date: d.date,
         date_label: dayLabel(d.date),
         orders: d.orders.sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || ''))),

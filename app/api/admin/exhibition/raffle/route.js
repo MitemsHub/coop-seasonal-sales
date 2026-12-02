@@ -33,8 +33,8 @@ export async function GET(request) {
     const cycleId = Math.trunc(Number(searchParams.get('cycle_id') || 0))
     // An absent min_amount must mean the default, not zero: Number(null) is 0,
     // which put every member with any confirmed order on the wheel.
-    const minParam = searchParams.get('min_amount')
-    const rawMin = minParam === null || minParam.trim() === '' ? NaN : Number(minParam)
+    const minParam = (searchParams.get('min_amount') || '').trim()
+    const rawMin = minParam ? Number(minParam) : NaN
     const minAmount = Number.isFinite(rawMin) && rawMin >= 0 ? rawMin : DEFAULT_MIN
 
     const supabase = createClient()
@@ -120,8 +120,7 @@ export async function GET(request) {
         last_order_at: null,
       }
       cur.orders += 1
-      const goods = goodsByOrder.get(Number(o.id))
-      cur.amount += goods !== undefined ? goods : Number(o.total_amount || 0)
+      cur.amount += goodsByOrder.get(Number(o.id)) ?? Number(o.total_amount || 0)
       if (!cur.member_name && o.member_name_snapshot) cur.member_name = String(o.member_name_snapshot)
       if (o.created_at && (!cur.last_order_at || o.created_at > cur.last_order_at)) cur.last_order_at = o.created_at
       byMember.set(key, cur)

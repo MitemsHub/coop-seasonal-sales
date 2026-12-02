@@ -50,8 +50,8 @@ import { validateSession } from '@/lib/validation'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-// Service-role client for admin work (ensure/link the auth account) and as one
-// of the send paths below.
+// Service-role client for admin work (ensure/link the auth account) and for the
+// send below.
 const authServiceRole = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
   process.env.SUPABASE_SERVICE_ROLE_KEY,
@@ -73,12 +73,12 @@ async function sendResetCode(primary, mid, redirectTo) {
     const { error } = await authServiceRole.auth.resetPasswordForEmail(primary, { redirectTo })
     if (error) {
       console.warn(`[forgot-password] recovery code failed for ${mid}: ${error.message}`)
-      return { sentVia: null, error }
+      return error
     }
-    return { sentVia: 'recovery code', error: null }
+    return null
   } catch (e) {
     console.warn(`[forgot-password] recovery code crashed for ${mid}:`, e?.message || e)
-    return { sentVia: null, error: e }
+    return e
   }
 }
 
@@ -113,7 +113,27 @@ function resolveSiteOrigin(request) {
 async function ensureAuthAccount(member) {
   const email = String(member?.email || '').trim().toLowerCase()
   if (!email) return null
+
+  const confirm = async (user) => {
+    if (user.email_confirmed_at) return user.id
+    const { error } = await authServiceRole.auth.admin.updateUserById(user.id, { email_confirm: true })
+    if (error) {
+      console.warn('[forgot-password] could not confirm auth account (proceeding):', error.message)
+    } else {
+      console.log(`[forgot-password] confirmed previously unconfirmed account ${user.id}`)
+    }
+    return user.id
+  }
+
   try {
+    // Fast path: almost every member row already points at the right auth
+    // account, and one lookup replaces a scan through every auth user.
+    if (member.auth_user_id) {
+      const { data } = await authServiceRole.auth.admin.getUserById(member.auth_user_id)
+      const linked = data?.user
+      if (linked && (linked.email || '').toLowerCase() === email) return await confirm(linked)
+    }
+
     let user = null
     let page = 1
     const perPage = 1000
@@ -123,7 +143,7 @@ async function ensureAuthAccount(member) {
         if (error) console.warn('[forgot-password] auth user list failed (proceeding):', error.message)
         break
       }
-      user = data.users.find((u) => (u.email || '').toLowerCase() === email)
+      user = data.users.find((u) => (u.email || '').toLowerCase() === email) || null
       if (data.users.length < perPage) break // last page
       page += 1
       if (page > 10) break
@@ -141,18 +161,9 @@ async function ensureAuthAccount(member) {
       }
       user = created?.user || null
       console.log(`[forgot-password] created auth account for ${member.member_id} (${email})`)
-    } else if (!user.email_confirmed_at) {
-      const { error: updErr } = await authServiceRole.auth.admin.updateUserById(user.id, {
-        email_confirm: true,
-      })
-      if (updErr) {
-        console.warn('[forgot-password] could not confirm auth account (proceeding):', updErr.message)
-      } else {
-        console.log(`[forgot-password] confirmed previously unconfirmed account ${user.id}`)
-      }
     }
 
-    return user?.id || null
+    return user ? await confirm(user) : null
   } catch (e) {
     console.warn('[forgot-password] auth account check crashed (proceeding):', e?.message || e)
     return null
@@ -229,7 +240,7 @@ export async function POST(request) {
     // DELIVERY: one send only, the recovery code (see sendResetCode). The
     // sign-in-code fallbacks that used to run first were removed after a live
     // send showed they error while this send is accepted.
-    const { sentVia, error: otpError } = await sendResetCode(primary, mid, redirectTo)
+    const otpError = await sendResetCode(primary, mid, redirectTo)
 
     if (otpError) {
       console.error(
@@ -262,7 +273,7 @@ export async function POST(request) {
     }
 
     console.log(
-      `[forgot-password] ${sentVia} sent to ${mid} (${member.email})${siteOrigin ? ` → ${siteOrigin}/reset-password` : ' (no site origin — code only)'}`
+      `[forgot-password] reset code sent to ${mid} (${member.email})${siteOrigin ? ` → ${siteOrigin}/reset-password` : ' (no site origin — code only)'}`
     )
     return NextResponse.json({ ok: true })
   } catch (e) {

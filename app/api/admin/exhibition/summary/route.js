@@ -34,21 +34,13 @@ async function selectAll(build) {
 
 // Member categories are single-letter codes in the roster: A = Active,
 // R = Retiree, P = Pensioner, E = Coop Staff (the same labels the counter
-// invoice uses). Full-word legacy values are accepted too, and anything else
-// falls into "Other" so the table stays one row per member type.
+// invoice uses). Anything else — a blank or a stray letter — falls into
+// "Other" so the table stays one row per member type.
 const MEMBER_CATEGORY_LABELS = { A: 'Active', R: 'Retiree', P: 'Pensioner', E: 'Coop Staff' }
 const MEMBER_CATEGORY_ORDER = ['Active', 'Pensioner', 'Retiree', 'Coop Staff', 'Other']
 
 function memberCategoryLabel(raw) {
-  const value = String(raw || '').trim()
-  if (!value) return 'Other'
-  const code = MEMBER_CATEGORY_LABELS[value.charAt(0).toUpperCase()]
-  if (code) return code
-  if (/pension/i.test(value)) return 'Pensioner'
-  if (/retire/i.test(value)) return 'Retiree'
-  if (/staff/i.test(value)) return 'Coop Staff'
-  if (/active/i.test(value)) return 'Active'
-  return 'Other'
+  return MEMBER_CATEGORY_LABELS[String(raw || '').trim().charAt(0).toUpperCase()] || 'Other'
 }
 
 export async function GET(request) {
@@ -59,7 +51,9 @@ export async function GET(request) {
     const supabase = createClient()
 
     const [cyclesRes, vendorsRes, ordersRes, payRes] = await Promise.all([
-      supabase.from('exhibition_cycles').select('id, name, code, status, vendor_deduction_rate_pct, created_at, starts_at, ends_at, branch_id'),
+      supabase
+        .from('exhibition_cycles')
+        .select('id, name, code, status, vendor_deduction_rate_pct, loan_interest_rate_pct, created_at, starts_at, ends_at, branch_id'),
       supabase.from('exhibition_vendors').select('id, name'),
       selectAll(() =>
         supabase
@@ -126,7 +120,8 @@ export async function GET(request) {
     let savingsAmount = 0
     for (const o of activeOrders) {
       if (byStatus[o.status] !== undefined) byStatus[o.status]++
-      if (o.status === 'Cancelled') continue
+    }
+    for (const o of notCancelled) {
       const total = Number(o.total_amount || 0)
       amount += total
       const payKey = String(o.payment_option || '')
