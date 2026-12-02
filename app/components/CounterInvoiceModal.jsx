@@ -851,7 +851,7 @@ export default function CounterInvoiceModal({ open, onClose, onCreated, mode = '
             </div>
             {editing && (
               <p className="mt-2 text-chips text-muted">
-                Switching between Savings and Loan needs a new invoice.
+                Switching recalculates the interest at the season&apos;s rate when you save.
               </p>
             )}
 

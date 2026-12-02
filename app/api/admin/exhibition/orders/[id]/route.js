@@ -8,9 +8,9 @@
 // stands' payables or the catalogue's stock disagreeing with the lines, so all
 // of it happens in one transaction.
 //
-// Interest is recomputed from the season's rate, and Savings/Loan cannot be
-// switched here — the old reservation would still count against the new method,
-// so the correct fix there is to cancel and raise a fresh order.
+// Interest is recomputed from the season's rate. The payment option can be
+// switched as well: the order moves to the other pool inside this transaction,
+// so the exposure check measures it against the method it is saved with.
 import { NextResponse } from 'next/server'
 import { logExhibitionAudit } from '@/lib/exhibitionAudit'
 import { validateSession } from '@/lib/validation'
@@ -149,9 +149,6 @@ export async function PATCH(req, { params }) {
       }
 
       const oldPayment = String(order.payment_option || 'Savings')
-      if (oldPayment !== paymentOption) {
-        return abort('Switching between Savings and Loan needs a new order. Cancel this one instead.', 409)
-      }
 
       const byLineId = new Map(oldLines.map((l) => [Number(l.id), l]))
       const standsOnOrder = [...new Set(oldLines.map((l) => Number(l.vendor_id)).filter((n) => n > 0))]
@@ -201,11 +198,27 @@ export async function PATCH(req, { params }) {
 
       // Cash reserves nothing; Savings reserves its total; Loan reserves the
       // total (or the principal when the season excludes interest from the cap).
-      // Only the increase has to clear the member's limit.
+      // An edit that stays on its method only has to clear the increase.
       const includeInterest = cycle.exh_loan_cap_include_interest !== false
       const capOf = (pay, p, t) => (pay === 'Loan' ? (includeInterest ? t : p) : pay === 'Savings' ? t : 0)
-      const delta = capOf(paymentOption, newPrincipal, newTotal) - capOf(oldPayment, oldPrincipal, oldTotal)
-      if (delta > 0) {
+      let delta = 0
+      let needsCheck = true
+      if (oldPayment !== paymentOption) {
+        // A switch moves the order into the other pool, so it carries its new
+        // method and total before the check. The member's room is then read with
+        // this order already counted — otherwise turning the member's own loan
+        // order into a Savings one would be refused for the loan it is shedding,
+        // and a switch paid from savings into a loan would be measured against
+        // the savings pool it is leaving.
+        await q(
+          `UPDATE public.exhibition_orders SET payment_option = $2, total_amount = $3 WHERE id = $1`,
+          [id, paymentOption, newTotal]
+        )
+      } else {
+        delta = capOf(paymentOption, newPrincipal, newTotal) - capOf(paymentOption, oldPrincipal, oldTotal)
+        needsCheck = delta > 0
+      }
+      if (needsCheck) {
         const { rows: exposureRows } = await q(
           `SELECT public.check_exhibition_exposure_atomic($1, $2, $3, $4) AS e`,
           [order.member_id, paymentOption, delta, order.cycle_id]
