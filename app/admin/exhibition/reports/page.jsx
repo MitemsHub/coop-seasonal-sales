@@ -264,10 +264,13 @@ export default function ExhibitionReportsPage() {
         { key: 'amount', label: 'Amount', width: 52, fmt: money },
       ])
 
+      // "Order total" is the order's total_amount, loan interest included —
+      // NOT the goods value the raffle qualifies on. Label it, or the two
+      // reports read as a mismatch.
       addBreakdownSection('By Category', byCategory, [
-        { key: 'key', label: 'Category', width: 50 },
-        { key: 'orders', label: 'Orders', width: 30 },
-        { key: 'amount', label: 'Amount', width: 52, fmt: money },
+        { key: 'key', label: 'Category', width: 46 },
+        { key: 'orders', label: 'Orders', width: 26 },
+        { key: 'amount', label: 'Order total (incl. interest)', width: 60, fmt: money },
       ])
 
       addBreakdownSection('By Delivery Location', byLocation, [
@@ -791,7 +794,7 @@ export default function ExhibitionReportsPage() {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
               <SummaryTable title="By Status" rows={statusRows} columns={[{ key: 'key', label: 'Status', align: 'left' }, { key: 'orders', label: 'Orders', align: 'right' }]} />
               <SummaryTable title="By Payment" rows={paymentRows} columns={[{ key: 'key', label: 'Type', align: 'left' }, { key: 'orders', label: 'Orders', align: 'right' }, { key: 'amount', label: 'Amount', align: 'right', fmt: money }]} />
-              <SummaryTable title="By Category" rows={byCategory} columns={[{ key: 'key', label: 'Category', align: 'left' }, { key: 'orders', label: 'Orders', align: 'right' }, { key: 'amount', label: 'Amount', align: 'right', fmt: money }]} />
+              <SummaryTable title="By Category" rows={byCategory} columns={[{ key: 'key', label: 'Category', align: 'left' }, { key: 'orders', label: 'Orders', align: 'right' }, { key: 'amount', label: 'Order total (incl. interest)', align: 'right', fmt: money }]} />
               <SummaryTable title="By Delivery Location" rows={byLocation} pagination={{ page: locPage, pageSize: 3, onChange: setLocPage }} columns={[{ key: 'key', label: 'Location', align: 'left' }, { key: 'orders', label: 'Orders', align: 'right' }, { key: 'amount', label: 'Amount', align: 'right', fmt: money }]} />
             </div>
 
