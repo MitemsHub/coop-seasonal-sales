@@ -1,6 +1,8 @@
 'use client'
 
 import { Suspense, useEffect, useRef, useState } from 'react'
+import { startVisiblePolling } from '@/lib/visiblePolling'
+import { VendorProfileContext } from '../contexts/VendorProfileContext'
 import CycleTag from '../components/CycleTag'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -92,11 +94,10 @@ export default function VendorLayout({ children }) {
         if (!cancelled) setAuthChecked(true)
       }
     }
-    refresh()
-    const id = setInterval(refresh, 60000)
+    const stopPolling = startVisiblePolling(refresh, 60_000)
     return () => {
       cancelled = true
-      clearInterval(id)
+      stopPolling()
     }
   }, [isLoginPage])
 
@@ -406,7 +407,9 @@ export default function VendorLayout({ children }) {
           {/* Something on the stand sold out — offer the vendor the new
               quantity, so a hidden item can go back on the shelf at once. */}
           <StockOutDialog />
-          <Suspense fallback={contentSkeleton}>{children}</Suspense>
+          <VendorProfileContext.Provider value={profile}>
+            <Suspense fallback={contentSkeleton}>{children}</Suspense>
+          </VendorProfileContext.Provider>
         </main>
       </div>
     </div>
