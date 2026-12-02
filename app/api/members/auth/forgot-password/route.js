@@ -1,7 +1,7 @@
 // app/api/members/auth/forgot-password/route.js
 // Send a password-reset VERIFICATION CODE (6-digit OTP) to the member's
-// registered email, using Supabase's RECOVERY flow so the message carries
-// reset wording instead of the sign-in copy.
+// registered email, through the SAME Supabase OTP send the sign-up and sign-in
+// screens use, so a member sees one message shape for every code they get.
 //   POST { memberId } → { ok }, or { error } when Supabase rejected the send
 //                (rate limit / SMTP / redirect). Unknown members still get
 //                { ok } so account existence is not revealed.
@@ -13,13 +13,15 @@
 // co-op's shared-hosting SMTP while delivering short verification codes fine
 // (see docs/password-reset-deliverability-diagnosis.md).
 //
-// WHY resetPasswordForEmail AND NOT signInWithOtp:
-// `signInWithOtp` always renders Supabase's *Magic Link* template, so a reset
-// sent that way arrives wearing the sign-in copy ("complete your sign-in to
-// the member portal"). The recovery flow renders the separate *Reset password*
-// template, and GoTrue hands that template `{{ .Token }}` — the 6-digit code,
-// not the long link token — so the member gets a genuinely reset-worded code
-// email. It is verified as `type: 'recovery'` in verify-otp.
+// ONE SEND, THE SAME ONE SIGN-UP USES:
+// /api/members/auth/send-otp sends sign-up/sign-in codes with the anon
+// signInWithOtp call, and those are the messages members actually receive —
+// the portal posts them to cbn.gov.ng, Gmail and Yahoo inboxes every day. A
+// reset therefore makes the identical call instead of a second template: one
+// message shape, one verification path (verify-otp accepts the code as type
+// 'email'), one behaviour to watch on every provider. The recovery template
+// send was dropped because a live send returned 200 and no one could show it
+// arriving — "accepted" is not "delivered".
 //
 // The member verifies the code, which hands back a Supabase session token, and
 // then /api/members/auth/set-password sets the new password on the SAME auth
@@ -50,34 +52,46 @@ import { validateSession } from '@/lib/validation'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-// Service-role client for admin work (ensure/link the auth account) and for the
-// send below.
+// Service-role client: admin work only (find/create/confirm/link the auth
+// account). The send itself uses the anonymous client, exactly like send-otp.
 const authServiceRole = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
   process.env.SUPABASE_SERVICE_ROLE_KEY,
   { auth: { persistSession: false, autoRefreshToken: false } }
 )
 
-// Send the 6-digit code through the recovery flow — the only send path left.
-// The sign-in-code attempts (anonymous, then service-role signInWithOtp) ran
-// first here for months on the theory that login codes reach members; a live
-// send to a real member returned a 200 for the route while both of those
-// attempts errored and only this recovery send was accepted by Supabase, so
-// they are gone rather than standing in front of the send that works. GoTrue
-// hands the recovery template {{ .Token }} — the 6-digit code, not the link —
-// and /verify-otp checks it as type 'recovery'.
+// Anonymous client — the same key the member sign-up/in screens send with, so
+// the reset code is the same send through the same template.
+const authAnon = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+  { auth: { persistSession: false, autoRefreshToken: false } }
+)
+
+// Send the 6-digit code with the exact call send-otp makes (anon client,
+// member_id in the metadata, the same redirect), so one template, one code
+// type and one set of provider behaviours cover sign-up, sign-in and reset.
+// The account must already exist and be confirmed — ensureAuthAccount does
+// that first, because signInWithOtp answers 200 and sends nothing otherwise.
 // A rejected send is logged with its Supabase code and status (see POST) so it
 // can never hide behind a "code sent" message again.
 async function sendResetCode(primary, mid, redirectTo) {
   try {
-    const { error } = await authServiceRole.auth.resetPasswordForEmail(primary, { redirectTo })
+    const { error } = await authAnon.auth.signInWithOtp({
+      email: primary,
+      options: {
+        shouldCreateUser: false,
+        data: { member_id: mid },
+        emailRedirectTo: redirectTo,
+      },
+    })
     if (error) {
-      console.warn(`[forgot-password] recovery code failed for ${mid}: ${error.message}`)
+      console.warn(`[forgot-password] sign-in code failed for ${mid}: ${error.message}`)
       return error
     }
     return null
   } catch (e) {
-    console.warn(`[forgot-password] recovery code crashed for ${mid}:`, e?.message || e)
+    console.warn(`[forgot-password] sign-in code crashed for ${mid}:`, e?.message || e)
     return e
   }
 }
@@ -222,8 +236,9 @@ export async function POST(request) {
     }
 
     // Supabase only honours this if it is a full origin; without one we omit it
-    // rather than refuse to send the code (the member types it anyway).
-    const redirectTo = siteOrigin ? `${siteOrigin}/reset-password` : undefined
+    // rather than refuse to send the code (the member types it anyway). Same
+    // destination as send-otp, so the link in the mail lands where sign-in does.
+    const redirectTo = siteOrigin ? `${siteOrigin}/auth/callback` : undefined
 
     const primary = String(member.email).trim().toLowerCase()
 
@@ -237,9 +252,9 @@ export async function POST(request) {
     // quota and made the code that mattered arrive late or not at all.
     // Restore the copy only if the budget is raised in the Supabase dashboard
     // (Authentication → Rate limits → Email send rate limit).
-    // DELIVERY: one send only, the recovery code (see sendResetCode). The
-    // sign-in-code fallbacks that used to run first were removed after a live
-    // send showed they error while this send is accepted.
+    // DELIVERY: one send, the sign-in code, identical to sign-up's send-otp
+    // (see sendResetCode). The recovery template and the fallback cascade are
+    // gone: one template, one verification type, one behaviour per provider.
     const otpError = await sendResetCode(primary, mid, redirectTo)
 
     if (otpError) {
@@ -273,7 +288,7 @@ export async function POST(request) {
     }
 
     console.log(
-      `[forgot-password] reset code sent to ${mid} (${member.email})${siteOrigin ? ` → ${siteOrigin}/reset-password` : ' (no site origin — code only)'}`
+      `[forgot-password] sign-in code sent to ${mid} (${member.email}, domain ${primary.split('@')[1] || 'unknown'})${siteOrigin ? ` → ${siteOrigin}/auth/callback` : ' (no site origin — code only)'}`
     )
     return NextResponse.json({ ok: true })
   } catch (e) {
