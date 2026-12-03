@@ -5,7 +5,7 @@
 //   POST { memberId } → { ok }, or { error } when Supabase rejected the send
 //                (rate limit / SMTP / redirect). Unknown members still get
 //                { ok } so account existence is not revealed.
-//   GET  → admin-only debug echo of the origin/env used to build the link
+//   GET  → admin-only debug echo of the origin/env used for the code's redirect
 //
 // WHY A CODE AND NOT A RESET LINK:
 // The original flow sent a recovery LINK. Those messages never reach the
@@ -96,8 +96,9 @@ async function sendResetCode(primary, mid, redirectTo) {
   }
 }
 
-// Resolves the URL-of-origin the member's browser sees, so the recovery
-// redirect (must be on Supabase's allow-list) points to a reachable page. Order:
+// Resolves the URL-of-origin the member's browser sees, so the emailRedirectTo
+// handed to Supabase (it must be on the project's allow-list) points at a page
+// that exists. Order:
 //   1. explicit NEXT_PUBLIC_SITE_URL (must be a full http(s) URL)
 //   2. request Origin header (browser origin, works behind proxies)
 //   3. request Host + x-forwarded-proto headers
@@ -237,7 +238,8 @@ export async function POST(request) {
 
     // Supabase only honours this if it is a full origin; without one we omit it
     // rather than refuse to send the code (the member types it anyway). Same
-    // destination as send-otp, so the link in the mail lands where sign-in does.
+    // destination as send-otp, so if a send ever falls back to a link it lands
+    // where sign-in does; with the code template the member never sees it.
     const redirectTo = siteOrigin ? `${siteOrigin}/auth/callback` : undefined
 
     const primary = String(member.email).trim().toLowerCase()
@@ -298,7 +300,8 @@ export async function POST(request) {
 }
 
 // Admin-only debug endpoint: echoes the origin the deployed environment will
-// resolve for building any auth link (does not touch Supabase).
+// resolve and the exact emailRedirectTo this route would hand to Supabase (does
+// not touch Supabase).
 export async function GET(request) {
   const session = await validateSession(request, 'admin')
   if (!session.valid) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
@@ -311,6 +314,6 @@ export async function GET(request) {
       service_role_set: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY),
     },
     resolvedSiteOrigin: origin,
-    redirectToExample: origin ? `${origin}/reset-password` : null,
+    redirectToExample: origin ? `${origin}/auth/callback` : null,
   })
 }
