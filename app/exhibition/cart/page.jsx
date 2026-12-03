@@ -57,6 +57,10 @@ function ExhibitionCartContent() {
   const [paymentOption, setPaymentOption] = useState('Savings')
   const [eligibility, setEligibility] = useState({ savingsEligible: 0, loanEligible: 0 })
   const [loanRatePct, setLoanRatePct] = useState(13)
+  // Whether the season measures the loan limit on the repayable total or on
+  // the goods value. The season rules here, exactly as the checkout RPC reads
+  // them — the cart must never apply a stricter rule than the one enforced.
+  const [includeInterestInCap, setIncludeInterestInCap] = useState(true)
   const [message, setMessage] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -144,6 +148,12 @@ function ExhibitionCartContent() {
             savingsEligible: Number(elig.eligibility.savingsEligible || 0),
             loanEligible: Number(elig.eligibility.loanEligible || 0),
           })
+          // The rates and the cap basis come from the season too, so the
+          // summary, the interest and the limit check all agree with checkout
+          // even when the catalogue call fails.
+          const rate = Number(elig.cycle?.loan_interest_rate_pct)
+          if (Number.isFinite(rate)) setLoanRatePct(rate)
+          setIncludeInterestInCap(elig.cycle?.include_interest_in_cap !== false)
         }
       } catch {}
       if (!cancelled) setLoading(false)
@@ -255,6 +265,17 @@ function ExhibitionCartContent() {
     })
   }, [memberId, onCartChange])
 
+  // Savings closes the moment the member carries a loan, and the season has no
+  // Cash option: leaving the cart on Savings left them staring at a ₦0 limit
+  // and a disabled Submit until they noticed the Loan tab. Move them to Loan
+  // automatically — the only payment method actually open to them.
+  useEffect(() => {
+    if (Number(eligibility.savingsEligible || 0) > 0) return
+    if (paymentOption !== 'Savings') return
+    setPaymentOption('Loan')
+    persist(`exhibitionPaymentOption_${memberId}`, 'Loan')
+  }, [eligibility.savingsEligible, paymentOption, memberId])
+
   // Restore saved delivery/department/payment
   useEffect(() => {
     if (!memberId || !branches.length) return
@@ -296,7 +317,12 @@ function ExhibitionCartContent() {
   const totalWithInterest = paymentOption === 'Loan' ? cartTotal + loanInterest : cartTotal
 
   const currentLimit = paymentOption === 'Savings' ? Number(eligibility.savingsEligible || 0) : Number(eligibility.loanEligible || 0)
-  const overLimit = totalWithInterest > currentLimit
+  // What the limit is measured against. When the season excludes interest the
+  // RPC checks the goods value (principal), so a member inside their room could
+  // still be refused here for interest the co-op does not count — the exact
+  // "Total exceeds Loan limit" dead end seen on a cart that fits.
+  const amountAgainstLimit = paymentOption === 'Loan' && !includeInterestInCap ? cartTotal : totalWithInterest
+  const overLimit = amountAgainstLimit > currentLimit
   const canSubmit = cart.length > 0 && !overLimit && deliveryBranch && department
 
   const submitDisabledReason = useMemo(() => {
@@ -677,6 +703,11 @@ function ExhibitionCartContent() {
                       <h4 className="text-xs font-semibold text-warning-fg">Loan Payment</h4>
                       <p className="mt-0.5 text-xs text-warning-fg">
                         Total with interest: <strong>{naira(totalWithInterest)}</strong> ({loanRatePct}% applied)
+                      </p>
+                      <p className="mt-1 text-xs text-warning-fg">
+                        {includeInterestInCap
+                          ? 'Your loan limit applies to the total including interest.'
+                          : 'Your loan limit applies to the goods value — interest is not counted against it.'}
                       </p>
                     </div>
                   </div>

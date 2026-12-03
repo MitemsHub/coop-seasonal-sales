@@ -33,7 +33,11 @@ export async function GET(request) {
     // The season is org-wide; take the live one (status active + open window).
     const { data: cycles, error: cErr } = await supabase
       .from('exhibition_cycles')
-      .select('id, starts_at, ends_at')
+      // The cap basis travels with the figures: the storefront used to assume
+      // interest always counted, so carts that fit the season's own rule were
+      // blocked at checkout (A25785: ₦278,500 of goods inside ₦285,650 of room,
+      // refused for ₦52,915 of interest the season excludes).
+      .select('id, starts_at, ends_at, loan_interest_rate_pct, exh_loan_cap_include_interest')
       .eq('status', 'active')
       .order('created_at', { ascending: false })
       .limit(2)
@@ -49,6 +53,7 @@ export async function GET(request) {
       return NextResponse.json({
         ok: true,
         open: false,
+        cycle: null,
         eligibility: { savingsEligible: 0, loanEligible: 0 },
       })
     }
@@ -64,10 +69,16 @@ export async function GET(request) {
       return NextResponse.json({ ok: false, error: data?.error || 'Could not check eligibility' }, { status: 400 })
     }
 
+    const includeInterestInCap = cycle.exh_loan_cap_include_interest !== false
+
     return NextResponse.json({
       ok: true,
       open: true,
-      cycle: { id: cycle.id },
+      cycle: {
+        id: cycle.id,
+        loan_interest_rate_pct: Number(cycle.loan_interest_rate_pct ?? 13),
+        include_interest_in_cap: includeInterestInCap,
+      },
       eligibility: {
         savingsEligible: Number(data.savingsEligible || 0),
         loanEligible: Number(data.loanEligible || 0),
