@@ -159,24 +159,33 @@ export async function POST(req) {
     const actorCode = String(session.claims?.email || session.claims?.sub || 'admin')
 
     // order_id comes from the sequential display-number default, so invoices
-    // read EXH001, EXH002, EXH003 instead of a random EXH- code.
-    const { data: inserted, error: insErr } = await supabase
-      .from('exhibition_orders')
-      .insert({
-        cycle_id: cycleId,
-        branch_id: vendor.branch_id,
-        member_id: memberId,
-        member_name_snapshot: member.full_name || '',
-        payment_option: paymentOption,
-        status: 'Pending',
-        total_qty: totalQty,
-        total_amount: total,
-        source: 'admin',
-        captured_by_role: 'admin',
-        captured_by_code: actorCode,
-      })
-      .select('id, order_id')
-      .single()
+    // read EXH001, EXH002, EXH003 instead of a random EXH- code. If that number
+    // is ever already taken (23505), the next sequence value is free, so take it
+    // rather than showing the desk a raw constraint error.
+    let inserted = null
+    let insErr = null
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const { data, error } = await supabase
+        .from('exhibition_orders')
+        .insert({
+          cycle_id: cycleId,
+          branch_id: vendor.branch_id,
+          member_id: memberId,
+          member_name_snapshot: member.full_name || '',
+          payment_option: paymentOption,
+          status: 'Pending',
+          total_qty: totalQty,
+          total_amount: total,
+          source: 'admin',
+          captured_by_role: 'admin',
+          captured_by_code: actorCode,
+        })
+        .select('id, order_id')
+        .single()
+      inserted = data
+      insErr = error
+      if (!insErr || String(insErr.code || '') !== '23505') break
+    }
     if (insErr) {
       const code = String(insErr.code || '')
       const msg = String(insErr.message || '')
@@ -184,6 +193,12 @@ export async function POST(req) {
         return NextResponse.json(
           { ok: false, error: 'The counter-invoice migration has not been applied yet (migrations/exhibition-counter-invoices.sql).' },
           { status: 500 }
+        )
+      }
+      if (code === '23505') {
+        return NextResponse.json(
+          { ok: false, error: 'Could not allocate an invoice number. Please submit the invoice again.' },
+          { status: 503 }
         )
       }
       return NextResponse.json({ ok: false, error: msg || 'Failed to create the invoice' }, { status: 500 })
