@@ -1,47 +1,70 @@
 -- migrations/short-exhibition-order-numbers.sql
--- Exhibition invoices should read like EXH001 instead of a long random code.
 --
--- Existing order IDs are left untouched so previously shared invoices keep
--- working. Every new order (storefront or counter invoice) uses the sequence.
--- Safe to run more than once.
+-- === SUPERSEDED — DO NOT APPLY THE OLD BODY ===
+--
+-- This file used to set the invoice number to
+--   'EXH' || lpad(nextval('exhibition_order_number_seq')::text, 3, '0')
+-- and to define public.next_exhibition_order_id() the same way.
+--
+-- That is the truncation bug: lpad() TRUNCATES once the value is wider than
+-- three digits, so the moment the sequence passed 999 every new invoice came
+-- back as EXH100, EXH101, … — numbers already in use — and every counter
+-- invoice and member checkout failed with
+--   duplicate key value violates unique constraint "exhibition_orders_order_id_key"
+--
+-- Re-running the old body would reintroduce that bug on the live database.
+-- Because "fix-exhibition-order-number-width.sql" sorts BEFORE this file,
+-- running the whole folder in name order would even finish with the broken
+-- default in place. So the statements are gone: this file is now a record of
+-- what it used to do, and running it changes nothing.
+--
+-- The live, non-truncating definition ('EXH' || nextval(...)::text, which cannot
+-- truncate) lives only in:
+--   migrations/fix-exhibition-order-number-width.sql
+-- Apply that file instead; it is idempotent and safe to re-run.
 
-CREATE SEQUENCE IF NOT EXISTS exhibition_order_number_seq START 1;
-
--- Continue after the largest existing numeric or EXHnnn value. Older random
--- EXH-2026-XXXXXX IDs are deliberately ignored.
-SELECT setval(
-  'exhibition_order_number_seq',
-  GREATEST(
-    COALESCE((SELECT MAX(order_id::bigint) FROM exhibition_orders WHERE order_id ~ '^[0-9]+$'), 0),
-    COALESCE((SELECT MAX(substring(order_id from 4)::bigint) FROM exhibition_orders WHERE order_id ~ '^EXH[0-9]+$'), 0)
-  ) + 1,
-  false
-);
-
-ALTER TABLE exhibition_orders
-  ALTER COLUMN order_id
-  SET DEFAULT ('EXH' || lpad(nextval('exhibition_order_number_seq')::text, 3, '0'));
-
--- The member checkout RPC still needs an explicit order id, so expose a tiny
--- allocator that returns the same short format as the column default.
-CREATE OR REPLACE FUNCTION public.next_exhibition_order_id()
-RETURNS TEXT
-LANGUAGE SQL
-VOLATILE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT 'EXH' || lpad(nextval('exhibition_order_number_seq')::text, 3, '0')
-$$;
-
-REVOKE ALL ON FUNCTION public.next_exhibition_order_id() FROM PUBLIC;
 DO $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-    REVOKE ALL ON FUNCTION public.next_exhibition_order_id() FROM anon;
-  END IF;
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-    REVOKE ALL ON FUNCTION public.next_exhibition_order_id() FROM authenticated;
-  END IF;
+  RAISE NOTICE 'short-exhibition-order-numbers.sql is superseded by fix-exhibition-order-number-width.sql; nothing was changed.';
 END $$;
-GRANT EXECUTE ON FUNCTION public.next_exhibition_order_id() TO service_role;
+
+-- ---------------------------------------------------------------------------
+-- Historical body, kept for reference only — deliberately commented out.
+--
+-- CREATE SEQUENCE IF NOT EXISTS exhibition_order_number_seq START 1;
+--
+-- SELECT setval(
+--   'exhibition_order_number_seq',
+--   GREATEST(
+--     COALESCE((SELECT MAX(order_id::bigint) FROM exhibition_orders WHERE order_id ~ '^[0-9]+$'), 0),
+--     COALESCE((SELECT MAX(substring(order_id from 4)::bigint) FROM exhibition_orders WHERE order_id ~ '^EXH[0-9]+$'), 0)
+--   ) + 1,
+--   false
+-- );
+--
+-- ALTER TABLE exhibition_orders
+--   ALTER COLUMN order_id
+--   SET DEFAULT ('EXH' || lpad(nextval('exhibition_order_number_seq')::text, 3, '0'));
+--
+-- CREATE OR REPLACE FUNCTION public.next_exhibition_order_id()
+-- RETURNS TEXT
+-- LANGUAGE SQL
+-- VOLATILE
+-- SECURITY DEFINER
+-- SET search_path = public
+-- AS $$
+--   SELECT 'EXH' || lpad(nextval('exhibition_order_number_seq')::text, 3, '0')
+-- $$;
+--
+-- REVOKE ALL ON FUNCTION public.next_exhibition_order_id() FROM PUBLIC;
+-- DO $$
+-- BEGIN
+--   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+--     REVOKE ALL ON FUNCTION public.next_exhibition_order_id() FROM anon;
+--   END IF;
+--   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+--     REVOKE ALL ON FUNCTION public.next_exhibition_order_id() FROM authenticated;
+--   END IF;
+-- END $$;
+-- GRANT EXECUTE ON FUNCTION public.next_exhibition_order_id() TO service_role;
+-- ---------------------------------------------------------------------------
