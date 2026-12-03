@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Eye, Plus, ShoppingBag, XCircle } from 'lucide-react'
+import { Eye, Plus, Search, ShoppingBag, XCircle } from 'lucide-react'
 import Button from '../../components/ui/Button'
 import Badge from '../../components/ui/Badge'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
@@ -32,6 +32,10 @@ const FILTERS = [
 export default function VendorOrdersPage() {
   const [orders, setOrders] = useState(null)
   const [filter, setFilter] = useState('')
+  // term is what the vendor is typing; query is what the server was asked for,
+  // so a fast typist does not fire one request per keystroke.
+  const [term, setTerm] = useState('')
+  const [query, setQuery] = useState('')
   const [msg, setMsg] = useState('')
   const [invoiceOpen, setInvoiceOpen] = useState(false)
   const [viewOrder, setViewOrder] = useState(null)
@@ -55,6 +59,7 @@ export default function VendorOrdersPage() {
       offset: String(Math.max(0, (nextPage - 1) * nextSize)),
     })
     if (filter) qs.set('status', filter)
+    if (query) qs.set('q', query)
     const res = await fetch(`/api/vendor/exhibition/orders?${qs.toString()}`, { cache: 'no-store' })
     const json = await res.json()
     if (json.ok) {
@@ -65,9 +70,17 @@ export default function VendorOrdersPage() {
   }
 
   useEffect(() => {
-    load()
+    const id = setTimeout(() => setQuery(term.trim()), 350)
+    return () => clearTimeout(id)
+  }, [term])
+
+  // A new status or search term starts again from the first page: the old page
+  // number belongs to a list that no longer exists.
+  useEffect(() => {
+    setPage(1)
+    load({ page: 1 })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter])
+  }, [filter, query])
 
   // Cancelling an order can empty the last page; step back instead of leaving
   // the vendor on a blank one.
@@ -177,8 +190,9 @@ export default function VendorOrdersPage() {
         </div>
       )}
 
-      <div className="mb-5 flex flex-wrap gap-2">
-        {FILTERS.map((f) => (
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap gap-2">
+          {FILTERS.map((f) => (
           <button
             key={f.key}
             type="button"
@@ -194,8 +208,24 @@ export default function VendorOrdersPage() {
             ].join(' ')}
           >
             {f.label}
-          </button>
-        ))}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative w-full sm:w-72">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-subtext"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={term}
+            onChange={(e) => setTerm(e.target.value)}
+            placeholder="Search name, ID or order ID…"
+            aria-label="Search your orders by member name, member ID or order ID"
+            className="w-full rounded-xl border border-line bg-surface py-2 pl-9 pr-3 text-sm text-fg placeholder:text-subtext focus:border-brand focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+          />
+        </div>
       </div>
 
       {!orders ? (
@@ -208,7 +238,13 @@ export default function VendorOrdersPage() {
         <EmptyState
           icon={ShoppingBag}
           title="No orders here"
-          description={filter ? `No ${filter.toLowerCase()} orders from your stand.` : 'Orders members place from your stand will show up here.'}
+          description={
+            query
+              ? `No orders match “${query}”. Try a member name, member ID or order ID.`
+              : filter
+                ? `No ${filter.toLowerCase()} orders from your stand.`
+                : 'Orders members place from your stand will show up here.'
+          }
         />
       ) : (
         <div className="space-y-4">

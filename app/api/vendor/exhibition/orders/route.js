@@ -26,7 +26,10 @@ export async function GET(req) {
 
     const url = new URL(req.url)
     const status = url.searchParams.get('status') || ''
-    const q = url.searchParams.get('q') || ''
+    // The stand now has a search box, so the term can contain anything. PostgREST
+    // parses the value list in .or() on commas and parentheses, so those are
+    // folded to spaces before the term reaches the filter.
+    const q = (url.searchParams.get('q') || '').trim().replace(/[,()]/g, ' ').trim()
     const limit = Math.min(200, Math.max(1, Math.trunc(Number(url.searchParams.get('limit') || 50))))
     const offset = Math.max(0, Math.trunc(Number(url.searchParams.get('offset') || 0)))
 
