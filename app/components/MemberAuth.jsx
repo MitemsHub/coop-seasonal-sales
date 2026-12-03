@@ -729,10 +729,11 @@ export default function MemberAuth() {
         body: JSON.stringify({
           memberId: memberId.trim().toUpperCase(),
           token: otp.trim(),
-          // The forgot-password code was issued by resetPasswordForEmail, so
-          // GoTrue expects it verified as 'recovery'; sign-up/sign-in codes
-          // come from signInWithOtp and stay 'email'.
-          type: isReset ? 'recovery' : 'email',
+          // Every code the portal sends — sign-up, sign-in and forgotten
+          // password — is issued by signInWithOtp, so GoTrue accepts it as
+          // 'email'. The reset flow used to send 'recovery', which only ever
+          // worked through verify-otp's fallback attempt.
+          type: 'email',
         }),
       })
       const data = await res.json()

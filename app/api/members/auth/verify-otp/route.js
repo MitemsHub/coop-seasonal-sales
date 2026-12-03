@@ -2,11 +2,13 @@
 // Verify the OTP code the member received via email.
 //   POST { memberId, token, type } → { ok, accessToken }
 //
-// `type` is 'email' for the sign-up / sign-in code (sent by signInWithOtp,
-// which renders the Magic Link template) and 'recovery' for the forgot-password
-// code (sent by resetPasswordForEmail, which renders the Reset password
-// template). GoTrue issues and accepts the two as distinct token types, so the
-// wrong value fails verification. Anything unrecognised falls back to 'email'.
+// Every code the portal sends is issued by signInWithOtp — the sign-up /
+// sign-in code AND the forgot-password code (see forgot-password/route.js,
+// which makes the identical call because that is the delivery members
+// actually receive). GoTrue issues those as type 'email'. Type 'recovery'
+// only covers a code from resetPasswordForEmail, which no route sends any
+// more, so it is tried second purely as a fallback for an in-flight code:
+// 'email' first means a reset code never costs a wasted attempt.
 //
 // On success, returns the Supabase Auth access token so the client can
 // call the set-password endpoint in the next step.
@@ -25,10 +27,9 @@ const authSupabase = createClient(
 
 export async function POST(request) {
   try {
-    const { memberId, token, type } = await request.json().catch(() => ({}))
+    const { memberId, token } = await request.json().catch(() => ({}))
     const mid = String(memberId || '').trim().toUpperCase()
     const code = String(token || '').trim()
-    const otpType = type === 'recovery' ? 'recovery' : 'email'
 
     if (!mid) {
       return NextResponse.json({ error: 'Member ID is required' }, { status: 400 })
@@ -55,22 +56,21 @@ export async function POST(request) {
     const addr = member.email.toLowerCase()
 
     // Verify the OTP with Supabase Auth. Four combinations, in order:
-    //   primary inbox × requested type, alternative inbox × requested type,
-    //   then the same two with the OTHER token type.
-    // The last pair matters because forgot-password now sends its code through
-    // the sign-in path (the only delivery that reaches members) while the
-    // reset screen still asks for 'recovery'; a code is only ever valid under
-    // the type that issued it, so both are tried rather than making the member
-    // guess which flow produced the mail.
+    //   primary inbox × 'email', alternative inbox × 'email', then the same two
+    //   as 'recovery'.
+    // 'email' is the type every code is issued under (signInWithOtp), so it
+    // goes first; a client still asking to verify a reset as 'recovery' is
+    // served by the fallback pair instead of failing on the first attempt.
+    // A code is only ever valid under the type that issued it, so both are
+    // tried rather than making the member guess which flow produced the mail.
     const altRaw = String(member.alternative_email || '').trim().toLowerCase()
     const altUsable =
       altRaw && altRaw !== addr && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(altRaw)
-    const otherType = otpType === 'recovery' ? 'email' : 'recovery'
     const attempts = [
-      { email: addr, type: otpType, via: 'primary' },
-      ...(altUsable ? [{ email: altRaw, type: otpType, via: 'alternative' }] : []),
-      { email: addr, type: otherType, via: 'primary' },
-      ...(altUsable ? [{ email: altRaw, type: otherType, via: 'alternative' }] : []),
+      { email: addr, type: 'email', via: 'primary' },
+      ...(altUsable ? [{ email: altRaw, type: 'email', via: 'alternative' }] : []),
+      { email: addr, type: 'recovery', via: 'primary' },
+      ...(altUsable ? [{ email: altRaw, type: 'recovery', via: 'alternative' }] : []),
     ]
 
     let data = null
