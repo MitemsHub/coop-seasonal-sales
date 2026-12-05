@@ -110,6 +110,21 @@ const createConfig = (phase) => {
             value: 'noindex, nofollow, nosnippet, noarchive'
           }
         ]
+      },
+      {
+        // The member catalogue is the same big read for every branch shopper
+        // and takes a few seconds to build, so a member flicking between the
+        // shop, a stand and back paid for it each time. `private` keeps it out
+        // of shared caches; 30 seconds of reuse is invisible next to the page
+        // load it saves. Writes (adding to a cart, checkout) are never cached,
+        // and stock is re-checked server-side when an order is placed.
+        source: '/api/exhibition/catalog',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'private, max-age=30, stale-while-revalidate=60'
+          }
+        ]
       }
     ]
   },

@@ -31,7 +31,11 @@ export default function useExhibitionCatalog(branchCode) {
       try {
         const qs = new URLSearchParams({ member_id: memberId })
         if (branchCode) qs.set('branch_code', branchCode)
-        const res = await fetch(`/api/exhibition/catalog?${qs.toString()}`, { cache: 'no-store' })
+        // The catalogue is a big read; the route allows a 30-second private
+        // cache (see next.config.js), so moving between the shop, a stand and
+        // back reuses it instead of rebuilding it each time. `no-store` here
+        // would throw that away.
+        const res = await fetch(`/api/exhibition/catalog?${qs.toString()}`)
         const json = await res.json().catch(() => null)
         if (cancelled) return
         if (!json?.ok) {
