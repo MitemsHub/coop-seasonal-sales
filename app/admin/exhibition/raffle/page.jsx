@@ -5,10 +5,9 @@
 // members earned a ticket, then spin the wheel to draw the winner.
 //
 // The draw is decided in code, not by where the pointer looks: a random
-// index is picked first and the wheel is spun to land on it. When more
-// members qualify than the wheel has slices, a random set of finalists is
-// drawn first — each member's chance of being on the wheel times their chance
-// of winning it still comes out equal, so nobody is favoured.
+// index is picked first and the wheel is spun to land on it. Every ticket
+// holder is on the wheel — no finalist draw, no redraw — and each winner is
+// taken off it, so one member cannot win twice in a season.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Mail, RefreshCw, Search, Ticket, Trophy } from 'lucide-react'
 import ProtectedRoute from '../../../components/ProtectedRoute'
@@ -44,7 +43,10 @@ const stamp = (iso) => {
 }
 
 const SLICE_COLORS = ['#0d9488', '#f59e0b', '#3b82f6', '#8b5cf6', '#ef4444', '#22c55e', '#0ea5e9', '#db2777']
-const MAX_SLICES = 36
+// Past this many slices a slice is thinner than the smallest label, so the
+// wheel is drawn as slices alone and each slice carries its name as a tooltip.
+// Every ticket holder is still on it.
+const MAX_LABELLED_SLICES = 36
 const SPIN_MS = 4800
 
 // A prize draw should not depend on Math.random's seed. Draw indexes from the
@@ -107,6 +109,11 @@ function SpinWheel({ pool, rotation, spinning }) {
   const seg = n ? 360 / n : 360
   // Names run along the radius, not along the arc: at 15+ slices a tangential
   // label is wider than the slice itself and every name piles up on its
+  // neighbours. Beyond the labelled limit the names would be unreadable noise
+  // over every slice, so only the slices are drawn.
+  const showLabels = n <= MAX_LABELLED_SLICES
+  // Names run along the radius, not along the arc: at 15+ slices a tangential
+  // label is wider than the slice itself and every name piles up on its
   // neighbours, which is why only a handful used to be readable.
   const fontSize = Math.max(6, Math.min(11, 165 / Math.max(n, 1)))
   const maxChars = n > 24 ? 10 : n > 16 ? 13 : 16
@@ -161,7 +168,17 @@ function SpinWheel({ pool, rotation, spinning }) {
               const flipped = mid > 90 && mid < 270
               return (
                 <g key={`${entry.member_id}-${i}`}>
-                  <path d={arc(i)} fill={SLICE_COLORS[i % SLICE_COLORS.length]} stroke="#fff" strokeWidth="0.6" />
+                  <path
+                    d={arc(i)}
+                    fill={SLICE_COLORS[i % SLICE_COLORS.length]}
+                    stroke="#fff"
+                    // A hairline per edge: at 300 slices a 0.6px divider is a
+                    // fifth of the slice and washes the whole wheel out.
+                    strokeWidth={n > 120 ? 0.15 : 0.6}
+                  >
+                    <title>{`${entry.member_name || entry.member_id} · ${entry.member_id}`}</title>
+                  </path>
+                  {showLabels && (
                   <g transform={`rotate(${mid} 160 160)`}>
                     <text
                       x={304}
@@ -176,6 +193,7 @@ function SpinWheel({ pool, rotation, spinning }) {
                       {lastName(entry).slice(0, maxChars)}
                     </text>
                   </g>
+                  )}
                 </g>
               )
             })
@@ -275,7 +293,7 @@ export default function ExhibitionRafflePage() {
         // rather than quietly letting a past winner back onto the wheel.
         setDrawNote('Past winners could not be checked — the wheel may include someone who has already won.')
       }
-      setPool(shuffle(excludingWinners(json.entries || [], drawJson?.ok ? drawJson.draws : [])).slice(0, MAX_SLICES))
+      setPool(shuffle(excludingWinners(json.entries || [], drawJson?.ok ? drawJson.draws : [])))
       setWheelUsed(false)
       setWinner(null)
     } catch (e) {
@@ -293,15 +311,6 @@ export default function ExhibitionRafflePage() {
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current)
   }, [])
-
-  const redrawFinalists = () => {
-    if (spinning) return
-    setWinner(null)
-    // The winner on screen is left out even if its audit row is still in flight,
-    // so a redraw pressed in the second after a spin cannot put them back in.
-    setPool(shuffle(excludingWinners(entries, draws, winner?.member_id)).slice(0, MAX_SLICES))
-    setWheelUsed(false)
-  }
 
   const recordDraw = useCallback(
     async (winnerEntry, finalists) => {
@@ -373,7 +382,7 @@ export default function ExhibitionRafflePage() {
     // come back yet, so a member can never be handed a second prize by a wheel
     // that was built before the audit row landed.
     const next = wheelUsed
-      ? shuffle(excludingWinners(entries, draws, winner?.member_id)).slice(0, MAX_SLICES)
+      ? shuffle(excludingWinners(entries, draws, winner?.member_id))
       : pool
     if (!next.length) return
     if (wheelUsed) {
@@ -539,7 +548,7 @@ export default function ExhibitionRafflePage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-fg">The wheel</h2>
                   <Badge tone="neutral">
-                    {pool.length} of {eligibleEntries.length} on the wheel
+                    {pool.length} ticket{pool.length === 1 ? '' : 's'} on the wheel
                   </Badge>
                 </div>
 
@@ -560,15 +569,12 @@ export default function ExhibitionRafflePage() {
                       <Button onClick={spin} loading={spinning} leftIcon={Ticket}>
                         {spinning ? 'Spinning…' : 'Spin the wheel'}
                       </Button>
-                      <Button variant="secondary" onClick={redrawFinalists} disabled={spinning}>
-                        Redraw finalists
-                      </Button>
                     </div>
-                    {entries.length > MAX_SLICES && (
+                    {pool.length > MAX_LABELLED_SLICES && (
                       <p className="text-center text-xs text-muted">
-                        More entries than slices: the wheel shows {MAX_SLICES} randomly drawn
-                        finalists, refreshed from the {eligibleEntries.length} members still in the
-                        running before each spin after a winner.
+                        Every ticket holder has a slice. With {pool.length} on the wheel a name is
+                        narrower than its slice, so hover a slice to read it — the winner is named
+                        again below.
                       </p>
                     )}
                     {wonById.size > 0 && (
