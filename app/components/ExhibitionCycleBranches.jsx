@@ -28,9 +28,16 @@ const LABELS = { planned: 'Planned', live: 'Live', winding_down: 'Winding down',
 const TONES = { planned: 'info', live: 'success', winding_down: 'warning', closed: 'neutral' }
 const STATUS_OPTIONS = BRANCH_PARTICIPATION_STATUSES.map((value) => ({ value, label: LABELS[value] }))
 
+// Same zone the API's reasons use, so the window column and the badge under it
+// never name different days for the same instant.
 function fmtDate(value) {
   if (!value) return '—'
-  return new Date(value).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+  return new Date(value).toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Africa/Lagos',
+  })
 }
 
 const toDateInput = (value) => (value ? String(value).slice(0, 10) : '')
@@ -156,8 +163,11 @@ export default function ExhibitionCycleBranches() {
       {
         branch_id: editing.branch_id,
         status: editing.status,
-        opens_at: editing.opens_at ? `${editing.opens_at}T00:00:00` : null,
-        closes_at: editing.closes_at ? `${editing.closes_at}T23:59:59` : null,
+        // A picked date is a Nigerian day, so pin the offset: without it the
+        // server reads "6 Dec 23:59" as UTC and the branch stops on 6 Dec at
+        // 00:59 instead of at the end of the day.
+        opens_at: editing.opens_at ? `${editing.opens_at}T00:00:00+01:00` : null,
+        closes_at: editing.closes_at ? `${editing.closes_at}T23:59:59+01:00` : null,
         note: editing.note || '',
       },
       `${editing.name} saved`

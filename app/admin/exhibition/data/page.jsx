@@ -21,7 +21,6 @@ import Label from '../../../components/ui/Label'
 import Select from '../../../components/ui/Select'
 import Skeleton from '../../../components/ui/Skeleton'
 import { ExhibitionCyclesContent } from '../cycles/page'
-import ExhibitionCycleBranches from '../../../components/ExhibitionCycleBranches'
 
 const money = (value) =>
   new Intl.NumberFormat('en-NG', {
@@ -542,9 +541,6 @@ function ExhibitionDataContent() {
         <div className="rounded-2xl border border-line bg-surface">
           <ExhibitionCyclesContent />
         </div>
-
-        {/* Which branches are selling in the open season, and when. */}
-        <ExhibitionCycleBranches />
 
         {/* Rates only reach new orders — this recalculates the open ones. */}
         <RepriceOrdersSection />
