@@ -4,7 +4,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
 import { validateSession } from '@/lib/validation'
-import { buildLoanRoomTimeline } from '@/lib/exhibitionLoanRoom'
+import { buildLoanRoomTimeline, buildSavingsRoomTimeline } from '@/lib/exhibitionLoanRoom'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -204,6 +204,9 @@ export async function GET(request) {
             available: true,
             loan_room: Number(exposure.loanEligible || 0),
             savings_room: Number(exposure.savingsEligible || 0),
+            // Savings is zeroed outright while a loan is outstanding, so its
+            // per-order drawdown means nothing for these members.
+            savings_blocked: Number(exposure.outstandingLoansTotal || 0) > 0,
             warning: '',
           }]
         }
@@ -243,12 +246,31 @@ export async function GET(request) {
       for (const [orderId, value] of timeline) roomTimelineByOrder.set(orderId, value)
     }
 
+    // The same per-order view for Savings, which the RPC reports as one
+    // member-level figure and the page therefore repeated on every row.
+    const savingsTimelineByOrder = new Map()
+    const savingsOrdersByScope = new Map()
+    for (const h of history || []) {
+      if (!COUNTED_STATUSES.has(h.status) || h.payment_option !== 'Savings') continue
+      const scopeKey = `${String(h.member_id || '').trim().toUpperCase()}|${Number(h.cycle_id || 0)}`
+      const list = savingsOrdersByScope.get(scopeKey) || []
+      list.push(h)
+      savingsOrdersByScope.set(scopeKey, list)
+    }
+    for (const [scopeKey, list] of savingsOrdersByScope) {
+      const room = roomByScope.get(scopeKey)
+      if (!room?.available || room.savings_blocked) continue
+      const timeline = buildSavingsRoomTimeline({ orders: list, roomNow: Number(room.savings_room || 0) })
+      for (const [orderId, value] of timeline) savingsTimelineByOrder.set(orderId, value)
+    }
+
     const orders = (data || []).map((o) => {
       const key = String(o.member_id || '').trim().toUpperCase()
       const member = memberById.get(key) || {}
       const hist = historyByMember.get(key) || { total: 0, cancelled: 0, open: 0, confirmed: 0, byCycle: new Map(), byCycleShopped: new Map() }
       const room = roomByScope.get(`${key}|${Number(o.cycle_id || 0)}`) || { available: false, warning: '' }
       const timeline = roomTimelineByOrder.get(Number(o.id)) || null
+      const savingsTimeline = savingsTimelineByOrder.get(Number(o.id)) || null
       return {
       ...o,
       member_phone: String(member.phone || '').trim(),
@@ -280,6 +302,11 @@ export async function GET(request) {
             : null,
         loan_room_before: timeline ? timeline.before : null,
         loan_room_after: timeline ? timeline.after : null,
+        // Savings has the same per-order view: the space before this order,
+        // and what is left after it. Without it a page of Savings rows prints
+        // one member-level figure on every row, which reads like nothing moved.
+        savings_room_before: savingsTimeline ? savingsTimeline.before : null,
+        savings_room_after: savingsTimeline ? savingsTimeline.after : null,
         room_available: Boolean(room.available),
         room_warning: room.warning || '',
       },

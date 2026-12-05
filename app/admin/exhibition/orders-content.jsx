@@ -1252,16 +1252,16 @@ function MemberApprovalHints({ order }) {
   const info = order?.member_approval
   if (!info || !info.orders_total) return null
   const isLoan = order.payment_option === 'Loan'
-  const room =
+  // Each row shows the room left AFTER this order, not the member's current
+  // total: the total is identical on every row — five Savings orders of ₦669k
+  // all printed the same ₦688,617 — and hides which order consumed what, which
+  // is exactly what the approving officer needs to see.
+  const roomShown =
     order.payment_option === 'Savings'
-      ? info.savings_room
+      ? info.savings_room_after ?? info.savings_room
       : isLoan
-        ? info.loan_room
+        ? info.loan_room_after ?? info.loan_room
         : null
-  // A loan row shows the room left AFTER this order, not the member's current
-  // total: the total is identical on every row and hides which order consumed
-  // what, which is exactly what the approving officer needs to see.
-  const roomShown = isLoan && info.loan_room_after != null ? info.loan_room_after : room
   const shopped = Number(info.orders_this_cycle_shopped ?? info.orders_this_cycle ?? 0)
   const detail = [
     info.category ? `Category ${info.category}` : '',
@@ -1277,6 +1277,9 @@ function MemberApprovalHints({ order }) {
       : '',
     info.loan_room_before != null
       ? `Space left ${naira(info.loan_room_before)} before → ${naira(info.loan_room_after)} after this order`
+      : '',
+    info.savings_room_before != null
+      ? `Savings space ${naira(info.savings_room_before)} before → ${naira(info.savings_room_after)} after this order`
       : '',
     `${info.orders_open} open · ${info.orders_confirmed} confirmed · ${info.orders_cancelled} cancelled`,
     info.room_warning || '',
