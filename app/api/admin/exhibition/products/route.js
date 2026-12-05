@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabaseServer'
 import { validateSession, sanitizeString } from '@/lib/validation'
 import { reserveSkus } from '@/lib/skuFormat'
 import { cleanProductImages } from '@/lib/exhibitionProductImages'
+import { refreshVendorShelfKeysQuietly } from '@/lib/exhibitionShelfKeys'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -194,6 +195,15 @@ export async function POST(request) {
       }
       return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
     }
+    // Put the new listing on its shelf now, so the shop's shelf filters count
+    // it immediately.
+    await refreshVendorShelfKeysQuietly(supabase, insertRow.vendor_id, {
+      id: data.id,
+      name: data.name,
+      description: data.description,
+      category_name: '',
+    })
+
     return NextResponse.json({
       ok: true,
       product: {

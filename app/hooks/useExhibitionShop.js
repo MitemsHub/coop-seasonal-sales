@@ -1,0 +1,213 @@
+'use client'
+
+// app/hooks/useExhibitionShop.js
+// The member shop's data: the catalogue page, its filters, the delivery
+// location and the next page.
+//
+// One page of 24 at a time (the catalogue endpoint filters, sorts and counts
+// in SQL). Loading more appends the next page; changing a filter starts again
+// from the first. Everything a surface needs to render the shop comes back
+// from here so the shop, the full catalogue and a stand's hub cannot drift.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import useExhibitionFilters from './useExhibitionFilters'
+import { useAuth } from '../contexts/AuthContext'
+
+const STORAGE_KEY = 'exhibitionDeliveryBranch'
+const SEARCH_DEBOUNCE_MS = 250
+
+export default function useExhibitionShop({ pageSize = 24, initialVendorId = null, enabled = true } = {}) {
+  const { user } = useAuth()
+  const memberId = String(user?.id || '').trim().toUpperCase()
+
+  // ── Delivery location ────────────────────────────────────────────
+  const [branchCode, setBranchCode] = useState(() => {
+    try {
+      return localStorage.getItem(`${STORAGE_KEY}_${memberId}`) || ''
+    } catch {
+      return ''
+    }
+  })
+
+  const changeBranch = useCallback(
+    (code) => {
+      setBranchCode(code || '')
+      try {
+        localStorage.setItem(`${STORAGE_KEY}_${memberId}`, code || '')
+      } catch {}
+    },
+    [memberId]
+  )
+
+  // ── Filters ──────────────────────────────────────────────────────
+  // The stand filter belongs here rather than in each surface, so the shop's
+  // grid and the all-products page page through the same query.
+  const [vendorId, setVendorId] = useState(initialVendorId ? Number(initialVendorId) : null)
+  const [facets, setFacets] = useState(null)
+  const [suggestions, setSuggestions] = useState([])
+  const [standSuggestions, setStandSuggestions] = useState([])
+  const filters = useExhibitionFilters({ facets, suggestions, standSuggestions })
+
+  // Typing should not fire a request per keystroke; everything else is instant.
+  const [queryText, setQueryText] = useState(filters.q)
+  useEffect(() => {
+    const timer = setTimeout(() => setQueryText(filters.q), SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [filters.q])
+
+  // ── Catalogue pages ──────────────────────────────────────────────
+  const [catalog, setCatalog] = useState(null)
+  const [products, setProducts] = useState([])
+  const [total, setTotal] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [error, setError] = useState('')
+  const requestRef = useRef(0)
+
+  const params = useMemo(() => {
+    const p = new URLSearchParams({ limit: String(pageSize) })
+    if (memberId) p.set('member_id', memberId)
+    if (branchCode) p.set('branch_code', branchCode)
+    if (queryText) p.set('q', queryText)
+    if (filters.shelf) p.set('shelf', filters.shelf)
+    if (filters.stockOnly) p.set('in_stock', '1')
+    if (filters.offerOnly) p.set('offers', '1')
+    if (Number(filters.minPrice) > 0) p.set('min_price', String(Math.trunc(Number(filters.minPrice))))
+    if (Number(filters.maxPrice) > 0) p.set('max_price', String(Math.trunc(Number(filters.maxPrice))))
+    if (filters.sort) p.set('sort', filters.sort)
+    if (vendorId) p.set('vendor_id', String(vendorId))
+    return p.toString()
+  }, [
+    memberId,
+    branchCode,
+    queryText,
+    filters.shelf,
+    filters.stockOnly,
+    filters.offerOnly,
+    filters.minPrice,
+    filters.maxPrice,
+    filters.sort,
+    vendorId,
+    pageSize,
+  ])
+
+  useEffect(() => {
+    if (!enabled || !memberId) {
+      setLoading(false)
+      return undefined
+    }
+    const ticket = ++requestRef.current
+    const controller = new AbortController()
+    setLoading(true)
+    setError('')
+
+    fetch(`/api/exhibition/catalog?${params}`, { signal: controller.signal })
+      .then((r) => r.json())
+      .then((json) => {
+        if (ticket !== requestRef.current) return
+        if (!json?.ok) {
+          setError(json?.error || 'Failed to load the exhibition')
+          setProducts([])
+          setTotal(0)
+          setHasMore(false)
+          return
+        }
+        setCatalog(json)
+        setProducts(json.products || [])
+        setTotal(Number(json.total || 0))
+        setHasMore(Boolean(json.has_more))
+        setFacets(json.facets || null)
+      })
+      .catch((e) => {
+        if (e?.name === 'AbortError' || ticket !== requestRef.current) return
+        setError('Could not reach the Coop right now. Refresh to retry.')
+      })
+      .finally(() => {
+        if (ticket === requestRef.current) setLoading(false)
+      })
+
+    return () => controller.abort()
+  }, [params, enabled, memberId])
+
+  // A saved pickup location that is no longer selling must not strand the
+  // shop on an empty catalogue: move to a branch that is open. No saved
+  // location is left alone — the server already picked the member's branch, so
+  // this must not cost the first visit a second request.
+  const availableBranches = catalog?.availableBranches || []
+  useEffect(() => {
+    if (!branchCode || !availableBranches.length) return
+    if (availableBranches.some((b) => b.code === branchCode)) return
+    changeBranch(availableBranches[0].code)
+  }, [availableBranches, branchCode, changeBranch])
+
+  const handleLoadMore = useCallback(async () => {
+    if (loadingMore || !hasMore || !memberId) return
+    setLoadingMore(true)
+    try {
+      const next = new URLSearchParams(params)
+      next.set('offset', String(products.length))
+      const res = await fetch(`/api/exhibition/catalog?${next.toString()}`)
+      const json = await res.json().catch(() => null)
+      if (json?.ok) {
+        setProducts((current) => {
+          const seen = new Set(current.map((p) => p.id))
+          return [...current, ...(json.products || []).filter((p) => !seen.has(p.id))]
+        })
+        setHasMore(Boolean(json.has_more))
+      }
+    } catch {
+      // Leave the button in place; the member can try again.
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [hasMore, loadingMore, memberId, params, products.length])
+
+  // ── Search suggestions (stands first, then products) ─────────────
+  useEffect(() => {
+    if (!queryText || queryText.length < 2) {
+      setSuggestions([])
+      setStandSuggestions([])
+      return undefined
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      const p = new URLSearchParams({ q: queryText })
+      if (branchCode) p.set('branch_code', branchCode)
+      fetch(`/api/exhibition/suggestions?${p.toString()}`, { signal: controller.signal })
+        .then((r) => r.json())
+        .then((json) => {
+          if (!json?.ok) return
+          setStandSuggestions(json.stands || [])
+          setSuggestions(json.products || [])
+        })
+        .catch(() => {})
+    }, SEARCH_DEBOUNCE_MS)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [queryText, branchCode])
+
+  const branchName = availableBranches.find((b) => b.code === branchCode)?.name || catalog?.branch || ''
+
+  return {
+    catalog,
+    products,
+    total,
+    hasMore,
+    loading,
+    loadingMore,
+    error,
+    loadMore: handleLoadMore,
+    vendorId,
+    setVendorId,
+    filters,
+    facets,
+    availableBranches,
+    branchCode,
+    branchName,
+    changeBranch,
+    // The number of products the branch holds, regardless of filters.
+    branchTotal: Number(catalog?.branch_total || 0),
+  }
+}

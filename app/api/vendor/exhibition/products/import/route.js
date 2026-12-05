@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabaseServer'
 import { getVendorContext } from '../../../_session'
 import { reserveSkus } from '@/lib/skuFormat'
 import { parseNumber } from '@/lib/csvParse'
+import { refreshVendorShelfKeysQuietly } from '@/lib/exhibitionShelfKeys'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -98,7 +99,10 @@ export async function POST(req) {
     }))
 
     const { data, error } = await supabase.from('exhibition_products').insert(payload).select('id, name, sku')
-    if (!error) return NextResponse.json({ ok: true, created: data || [], failed })
+    if (!error) {
+      await refreshVendorShelfKeysQuietly(supabase, ctx.vendor_id)
+      return NextResponse.json({ ok: true, created: data || [], failed })
+    }
 
     // One bad row should not throw away the rest of the list — retry singly so
     // the import reports exactly which lines failed and why.
@@ -112,6 +116,7 @@ export async function POST(req) {
       if (rowError) failed.push({ row: i + 1, error: rowError.message })
       else created.push(one)
     }
+    if (created.length) await refreshVendorShelfKeysQuietly(supabase, ctx.vendor_id)
     return NextResponse.json({ ok: true, created, failed })
   } catch (e) {
     return NextResponse.json({ error: e.message || 'Failed to import products' }, { status: 500 })

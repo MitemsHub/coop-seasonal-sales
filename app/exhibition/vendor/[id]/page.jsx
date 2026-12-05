@@ -13,7 +13,7 @@ import CartStickyBar from '../../../components/CartStickyBar'
 import ExhibitionCycleHint from '../../../components/ExhibitionCycleHint'
 import ContinueShoppingBanner from '../../../components/ContinueShoppingBanner'
 import BackLink from '../../../components/BackLink'
-import useExhibitionCatalog from '../../../hooks/useExhibitionCatalog'
+import useExhibitionShop from '../../../hooks/useExhibitionShop'
 import useExhibitionCart from '../../../hooks/useExhibitionCart'
 import ModuleClosedPanel from '../../../components/ModuleClosedPanel'
 import Badge from '../../../components/ui/Badge'
@@ -21,6 +21,7 @@ import { thumbUrl } from '../../../../lib/imageUrl'
 import Skeleton from '../../../components/ui/Skeleton'
 import EmptyState from '../../../components/ui/EmptyState'
 import ExhibitionProductCard from '../../../components/ExhibitionProductCard'
+import ExhibitionLoadMore from '../../../components/ExhibitionLoadMore'
 import { useAuth } from '../../../contexts/AuthContext'
 import { vendorAboutLine, vendorShelfLabels } from '../../../../lib/exhibitionShelf'
 
@@ -32,18 +33,18 @@ function VendorHubContent() {
   const memberId = String(user?.id || '').trim().toUpperCase()
 
   // The stand belongs to the delivery location the member is shopping, and
-  // that is what the shop persists. Without it this page fell back to the
-  // member's own branch, so a stand from another branch showed "0 products"
-  // even though the hub card it was opened from listed them.
-  const [branchCode, setBranchCode] = useState('')
-  useEffect(() => {
-    if (!memberId) return
-    try {
-      setBranchCode(localStorage.getItem(`exhibitionDeliveryBranch_${memberId}`) || '')
-    } catch {}
-  }, [memberId])
-
-  const { catalog, error, loading } = useExhibitionCatalog(branchCode)
+  // that is what the shop persists — the hook reads it, so a stand opened from
+  // another branch's hub cannot show "0 products".
+  const {
+    catalog,
+    error,
+    loading,
+    products: standProducts,
+    total: standTotal,
+    hasMore,
+    loadingMore,
+    loadMore,
+  } = useExhibitionShop({ pageSize: 24, initialVendorId: vendorId })
   const { addToCart, qtyOf, cartCount, cartTotal } = useExhibitionCart()
   const [following, setFollowing] = useState(false)
   const [followBusy, setFollowBusy] = useState(false)
@@ -81,10 +82,7 @@ function VendorHubContent() {
   }
 
   const vendor = useMemo(() => catalog?.vendors?.find((v) => v.id === vendorId) || null, [catalog, vendorId])
-  const products = useMemo(
-    () => (catalog?.products || []).filter((p) => p.vendor_id === vendorId),
-    [catalog, vendorId]
-  )
+  const products = standProducts
 
   if (!loading && catalog && !catalog.open) {
     return (
@@ -223,7 +221,7 @@ function VendorHubContent() {
                     {following ? 'Following' : 'Follow stand'}
                   </button>
                   <div className="shrink-0 rounded-xl border border-line bg-canvas/60 px-4 py-2 text-center">
-                    <div className="text-xl font-bold text-fg">{products.length}</div>
+                    <div className="text-xl font-bold text-fg">{standTotal.toLocaleString()}</div>
                     <div className="text-chips font-medium text-muted">Products</div>
                   </div>
                 </div>
@@ -265,6 +263,16 @@ function VendorHubContent() {
                     />
                   ))}
                 </div>
+              )}
+
+              {products.length > 0 && (
+                <ExhibitionLoadMore
+                  hasMore={hasMore}
+                  loadingMore={loadingMore}
+                  loadMore={loadMore}
+                  loaded={products.length}
+                  total={standTotal}
+                />
               )}
             </>
           )}

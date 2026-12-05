@@ -4,6 +4,7 @@ import { getVendorContext } from '../../_session'
 import { reserveSkus } from '@/lib/skuFormat'
 import { cleanProductImages } from '@/lib/exhibitionProductImages'
 import { notify } from '@/lib/notify'
+import { refreshVendorShelfKeysQuietly } from '@/lib/exhibitionShelfKeys'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -186,6 +187,15 @@ export async function POST(req) {
         dedupeKey: `product:${data.id}:pending:admin`,
       })
     }
+
+    // Put the new listing on its shelf now, so the shop's shelf filters count
+    // it the moment it is approved.
+    await refreshVendorShelfKeysQuietly(supabase, ctx.vendor_id, {
+      id: data.id,
+      name: data.name,
+      description: data.description,
+      category_name: '',
+    })
 
     return NextResponse.json({
       ok: true,

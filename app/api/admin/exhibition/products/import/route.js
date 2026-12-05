@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabaseServer'
 import { validateSession } from '@/lib/validation'
 import { reserveSkus } from '@/lib/skuFormat'
 import { parseNumber } from '@/lib/csvParse'
+import { refreshVendorShelfKeysQuietly } from '@/lib/exhibitionShelfKeys'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -124,8 +125,16 @@ export async function POST(request) {
       approval_reviewed_at: new Date().toISOString(),
     }))
 
+    const vendorIds = [...new Set(payload.map((r) => r.vendor_id).filter(Boolean))]
+    const refreshShelves = async () => {
+      for (const id of vendorIds) await refreshVendorShelfKeysQuietly(supabase, id)
+    }
+
     const { data, error } = await supabase.from('exhibition_products').insert(payload).select('id, name, sku')
-    if (!error) return NextResponse.json({ ok: true, created: data || [], failed })
+    if (!error) {
+      await refreshShelves()
+      return NextResponse.json({ ok: true, created: data || [], failed })
+    }
 
     const created = []
     for (let i = 0; i < payload.length; i += 1) {
@@ -137,6 +146,7 @@ export async function POST(request) {
       if (rowError) failed.push({ row: i + 1, error: rowError.message })
       else created.push(one)
     }
+    if (created.length) await refreshShelves()
     return NextResponse.json({ ok: true, created, failed })
   } catch (e) {
     return NextResponse.json({ ok: false, error: e.message || 'Failed to import products' }, { status: 500 })

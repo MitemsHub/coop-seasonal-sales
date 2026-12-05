@@ -91,11 +91,27 @@ function ExhibitionCartContent() {
         if (!cancelled) setCart(raw ? JSON.parse(raw) : [])
       } catch {}
       try {
+        // Ask the catalogue for this cart's own lines only — the shop pages its
+        // catalogue now, so a bare call would no longer carry every product the
+        // re-sync below looks up. With no lines yet, one row is enough to learn
+        // whether the market is open and at what rate.
+        let lineIds = []
+        try {
+          const rawLines = localStorage.getItem(`exhibitionCart_${memberId}`)
+          const parsed = rawLines ? JSON.parse(rawLines) : []
+          if (Array.isArray(parsed)) {
+            lineIds = [...new Set(parsed.map((l) => Number(l?.product_id)).filter((n) => n > 0))].slice(0, 100)
+          }
+        } catch {}
+        const catalogUrl = lineIds.length
+          ? `/api/exhibition/catalog?member_id=${encodeURIComponent(memberId)}&ids=${lineIds.join(',')}`
+          : `/api/exhibition/catalog?member_id=${encodeURIComponent(memberId)}&limit=1`
+
         const [br, dp, cat] = await Promise.all([
           // Delivery dropdown = branches with an OPEN exhibition cycle only.
           fetch('/api/exhibition/delivery-branches').then((r) => r.json()).catch(() => null),
           fetch('/api/departments/list').then((r) => r.json()).catch(() => null),
-          fetch(`/api/exhibition/catalog?member_id=${encodeURIComponent(memberId)}`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null),
+          fetch(catalogUrl).then((r) => r.json()).catch(() => null),
         ])
         if (cancelled) return
         if (br?.ok) setBranches(br.branches || [])

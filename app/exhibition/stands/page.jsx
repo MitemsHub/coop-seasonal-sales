@@ -14,23 +14,23 @@ import ExhibitionCycleHint from '../../components/ExhibitionCycleHint'
 import ContinueShoppingBanner from '../../components/ContinueShoppingBanner'
 import BackLink from '../../components/BackLink'
 import AmbientBackdrop from '../../components/AmbientBackdrop'
-import useExhibitionBranch from '../../hooks/useExhibitionBranch'
+import useExhibitionShop from '../../hooks/useExhibitionShop'
 import ModuleClosedPanel from '../../components/ModuleClosedPanel'
 import EmptyState from '../../components/ui/EmptyState'
 import Skeleton from '../../components/ui/Skeleton'
 import StandCard from '../../components/StandCard'
-import { countVendorProducts, searchStands, standsWithProducts } from '../../../lib/exhibitionStands'
-import { shelfSummaryForVendor } from '../../../lib/exhibitionShelf'
+import { vendorDeclared } from '../../../lib/exhibitionVendorCategories'
 
 function AllStandsContent() {
   const router = useRouter()
-  const { catalog, error, loading, availableBranches, branchCode, branchName, changeBranch } = useExhibitionBranch()
+  const { catalog, error, loading, availableBranches, branchCode, branchName, changeBranch, facets, products } = useExhibitionShop({ pageSize: 60 })
   const [query, setQuery] = useState('')
 
-  const products = useMemo(() => catalog?.products || [], [catalog])
   const vendors = useMemo(() => catalog?.vendors || [], [catalog])
 
-  // Each stand's own products, for the thumbnail strip on its card.
+  // Each stand's own products, for the thumbnail strip on its card. Only the
+  // first page is loaded, so a card may show fewer thumbs than the stand has;
+  // the count beside it always comes from the server.
   const productsByVendor = useMemo(() => {
     const map = {}
     for (const p of products) {
@@ -40,25 +40,38 @@ function AllStandsContent() {
     return map
   }, [products])
 
-  const vendorCounts = useMemo(() => countVendorProducts(products), [products])
-  const sellableStands = useMemo(() => standsWithProducts(vendors, products), [vendors, products])
-  const stands = useMemo(() => searchStands(sellableStands, query, products), [sellableStands, query, products])
+  // Which stands hold stock — counted by the database per stand, so the list is
+  // complete without loading every product.
+  const vendorCounts = useMemo(() => {
+    const map = {}
+    for (const v of facets?.vendors || []) map[Number(v.id)] = Number(v.count || 0)
+    return map
+  }, [facets])
 
-  // The shelves each stand's products actually land on, best first, so a name
-  // like "OG WINNERS" still tells a member what the stand sells.
+  const sellableStands = useMemo(
+    () => vendors.filter((v) => (vendorCounts[Number(v.id)] || 0) > 0),
+    [vendors, vendorCounts]
+  )
+
+  const stands = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    if (!needle) return sellableStands
+    return sellableStands.filter((v) =>
+      `${v.name} ${v.category || vendorDeclared(v.name) || ''} ${v.hall || ''} ${v.address || ''}`
+        .toLowerCase()
+        .includes(needle)
+    )
+  }, [sellableStands, query])
+
+  // The shelves each stand declared, so a name like "OG WINNERS" still tells a
+  // member what the stand sells.
   const shelfLabelsByVendor = useMemo(() => {
-    const byVendor = new Map()
-    for (const p of products) {
-      const id = Number(p.vendor_id)
-      if (!byVendor.has(id)) byVendor.set(id, [])
-      byVendor.get(id).push(p)
-    }
     const map = {}
     for (const v of vendors) {
-      map[v.id] = shelfSummaryForVendor(v, byVendor.get(Number(v.id)) || []).map((s) => s.label)
+      if (Array.isArray(v.category_labels) && v.category_labels.length) map[v.id] = v.category_labels
     }
     return map
-  }, [vendors, products])
+  }, [vendors])
 
   if (!loading && catalog && !catalog.open) {
     return (

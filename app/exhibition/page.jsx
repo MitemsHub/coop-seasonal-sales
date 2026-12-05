@@ -5,17 +5,15 @@
 //   2. the sticky discovery bar — search (products and stands), category pills,
 //      in-stock / on-offer / price refinements and sort
 //   3. Featured stands — an auto-sliding rail of shopfront cards
-//   4. the branch's whole shelf, revealed in place a screenful at a time
-//      (16 per step), with "View all" at the bottom opening the full catalogue
+//   4. the branch's shelf, a page at a time as the member scrolls
 //
-// The stands remain the point of the page. Category pills come from what each
-// vendor declared it sells (lib/exhibitionVendorCategories.js, harmonised by
-// lib/exhibitionShelf.js), not from the products' own category field — that
-// field is mostly empty and, worse, let a product's name decide its shelf
-// ("Turkey gown" under Meat & Fish).
+// The catalogue is filtered, sorted and counted by the database and arrives 24
+// products at a time (useExhibitionShop). It used to arrive whole — 9,148
+// products, 6.6MB — so the browser could filter it locally, which took 8–12
+// seconds before the first card appeared.
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import { MapPin, Store } from 'lucide-react'
 import ProtectedRoute from '../components/ProtectedRoute'
@@ -25,39 +23,55 @@ import ExhibitionHubs from '../components/ExhibitionHubs'
 import ExhibitionFilterBar from '../components/ExhibitionFilterBar'
 import ExhibitionProductCard from '../components/ExhibitionProductCard'
 import ExhibitionProductSkeleton from '../components/ExhibitionProductSkeleton'
+import ExhibitionLoadMore from '../components/ExhibitionLoadMore'
 import CartStickyBar from '../components/CartStickyBar'
-import useExhibitionBranch from '../hooks/useExhibitionBranch'
+import useExhibitionShop from '../hooks/useExhibitionShop'
 import useExhibitionCart from '../hooks/useExhibitionCart'
-import useExhibitionFilters from '../hooks/useExhibitionFilters'
 import ModuleClosedPanel from '../components/ModuleClosedPanel'
 import AmbientBackdrop from '../components/AmbientBackdrop'
 import Skeleton from '../components/ui/Skeleton'
-import { countVendorProducts, searchStands, standsWithProducts } from '../../lib/exhibitionStands'
-import { shelfSummaryForVendor } from '../../lib/exhibitionShelf'
-
-// The shop used to stop at eight products and send members to "View all" for
-// the rest, which read as a half-empty shop when a branch has 100+ items. It
-// now reveals the whole shelf in place, a screenful at a time.
-const PRODUCT_STEP = 16
+import { vendorDeclared } from '../../lib/exhibitionVendorCategories'
 
 function ExhibitionShopContent() {
   const router = useRouter()
-  // Delivery location — persisted so the cart, stand pages and re-visits agree.
-  const { catalog, error, loading, availableBranches, branchCode, branchName, changeBranch } = useExhibitionBranch()
+  const {
+    catalog,
+    products,
+    total,
+    hasMore,
+    loading,
+    loadingMore,
+    error,
+    loadMore,
+    filters,
+    facets,
+    availableBranches,
+    branchCode,
+    branchName,
+    changeBranch,
+    branchTotal,
+  } = useExhibitionShop({ pageSize: 24 })
   const { addToCart, qtyOf, cartCount, cartTotal } = useExhibitionCart()
 
-  const products = useMemo(() => catalog?.products || [], [catalog])
-  const vendors = useMemo(() => catalog?.vendors || [], [catalog])
+  const { q, activeShelf, isFiltering } = filters
 
-  const filters = useExhibitionFilters(products, vendors)
-  const { filtered, q, isFiltering, signature, activeShelf } = filters
+  // Stands come from the season's vendor list (117 rows) plus the server's
+  // per-stand product counts — not from the loaded page, so the rail does not
+  // thin out as the member scrolls.
+  const vendorCounts = useMemo(() => {
+    const map = {}
+    for (const v of facets?.vendors || []) map[Number(v.id)] = Number(v.count || 0)
+    return map
+  }, [facets])
 
-  const [visibleCount, setVisibleCount] = useState(PRODUCT_STEP)
+  const shelfLabelsByVendor = useMemo(() => {
+    const map = {}
+    for (const v of catalog?.vendors || []) {
+      if (Array.isArray(v.category_labels) && v.category_labels.length) map[v.id] = v.category_labels
+    }
+    return map
+  }, [catalog])
 
-  const vendorCounts = useMemo(() => countVendorProducts(products), [products])
-
-  // The stand cards show a strip of what is actually on each stand, so the rail
-  // reads like a market rather than a directory of names.
   const productsByVendor = useMemo(() => {
     const map = {}
     for (const p of products) {
@@ -67,31 +81,20 @@ function ExhibitionShopContent() {
     return map
   }, [products])
 
-  // A stand's card names the shelves its own products land on, best first.
-  // Computed once per stand so a stand with no declaration and an unhelpful
-  // name still says what it sells instead of "Exhibition stand".
-  const shelfLabelsByVendor = useMemo(() => {
-    const map = {}
-    for (const v of vendors) {
-      map[v.id] = shelfSummaryForVendor(v, productsByVendor[v.id] || []).map((s) => s.label)
-    }
-    return map
-  }, [vendors, productsByVendor])
+  const sellableStands = useMemo(
+    () => (catalog?.vendors || []).filter((v) => (vendorCounts[Number(v.id)] || 0) > 0),
+    [catalog, vendorCounts]
+  )
 
-  // Only stands that actually have something to sell belong in the rail.
-  const sellableStands = useMemo(() => standsWithProducts(vendors, products), [vendors, products])
+  const stands = useMemo(() => {
+    if (!q) return sellableStands
+    return sellableStands.filter((v) =>
+      `${v.name} ${v.category || vendorDeclared(v.name) || ''} ${v.hall || ''} ${v.address || ''}`
+        .toLowerCase()
+        .includes(q)
+    )
+  }, [sellableStands, q])
 
-  // One search serves both halves of the page: typing "rice" narrows the stands
-  // to those selling it and the shelf to the rice itself.
-  const stands = useMemo(() => searchStands(sellableStands, q, products), [sellableStands, q, products])
-
-  // Any change to the query starts the shelf over from the top.
-  useEffect(() => {
-    setVisibleCount(PRODUCT_STEP)
-  }, [signature])
-
-  const visible = filtered.slice(0, visibleCount)
-  const remaining = filtered.length - visible.length
 
   // ── Closed state ─────────────────────────────────────────────────
   if (!loading && catalog && !catalog.open) {
@@ -118,10 +121,10 @@ function ExhibitionShopContent() {
   }
 
   const heading = activeShelf
-    ? `${activeShelf.label} · ${filtered.length}`
+    ? `${activeShelf.label} · ${total}`
     : isFiltering
-      ? `${filtered.length} product${filtered.length === 1 ? '' : 's'} match`
-      : `Products at this location · ${filtered.length}`
+      ? `${total} product${total === 1 ? '' : 's'} match`
+      : `Products at this location · ${total}`
 
   return (
     <ProtectedRoute allowedRoles={['member']}>
@@ -144,7 +147,7 @@ function ExhibitionShopContent() {
               <p className="mt-1 text-sm text-muted">
                 {loading
                   ? 'Loading this season…'
-                  : `${sellableStands.length} stand${sellableStands.length === 1 ? '' : 's'} · ${products.length} product${products.length === 1 ? '' : 's'}${catalog?.cycle?.ends_at ? ` · ends ${new Date(catalog.cycle.ends_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}`}
+                  : `${sellableStands.length} stand${sellableStands.length === 1 ? '' : 's'} · ${branchTotal.toLocaleString()} product${branchTotal === 1 ? '' : 's'}${catalog?.cycle?.ends_at ? ` · ends ${new Date(catalog.cycle.ends_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}`}
               </p>
             </div>
 
@@ -215,7 +218,7 @@ function ExhibitionShopContent() {
           ) : (
             <>
               {/* 3 — Featured stands (sliding rail) */}
-              <div>
+              <div className="mb-6">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1 text-chips font-medium uppercase tracking-wider text-muted">
                     <Store className="h-3 w-3" strokeWidth={2.2} />
@@ -250,8 +253,8 @@ function ExhibitionShopContent() {
                 )}
               </div>
 
-              {/* 4 — Products at this location — the whole shelf, revealed in place */}
-              {visible.length > 0 && (
+              {/* 4 — Products at this location */}
+              {total > 0 && (
                 <div>
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-chips font-medium uppercase tracking-wider text-muted">
@@ -268,7 +271,7 @@ function ExhibitionShopContent() {
                     )}
                   </div>
                   <div className="shelf-grid grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-6 2xl:grid-cols-7">
-                    {visible.map((p, i) => (
+                    {products.map((p, i) => (
                       <ExhibitionProductCard
                         key={p.id}
                         p={p}
@@ -279,36 +282,24 @@ function ExhibitionShopContent() {
                     ))}
                   </div>
 
-                  <div className="mt-4 flex flex-col items-center gap-2">
-                    <div className="flex flex-wrap items-center justify-center gap-2">
-                      {remaining > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setVisibleCount((c) => c + PRODUCT_STEP)}
-                          className="inline-flex h-9 items-center rounded-lg border border-line bg-surface px-4 text-chips font-semibold text-fg transition-colors duration-200 ease-sakani hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
-                        >
-                          Show {Math.min(PRODUCT_STEP, remaining)} more product{Math.min(PRODUCT_STEP, remaining) === 1 ? '' : 's'}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => router.push('/exhibition/all')}
-                        className="inline-flex h-9 items-center rounded-lg border border-brand bg-brand px-4 text-chips font-semibold text-on-accent transition-colors duration-200 ease-sakani hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
-                      >
-                        View all {filtered.length} product{filtered.length === 1 ? '' : 's'}
-                      </button>
-                    </div>
-                    <span className="text-chips text-muted tabular-nums">
-                      Showing {visible.length} of {filtered.length}
-                    </span>
-                  </div>
+                  <ExhibitionLoadMore
+                    hasMore={hasMore}
+                    loadingMore={loadingMore}
+                    loadMore={loadMore}
+                    loaded={products.length}
+                    total={total}
+                  />
                 </div>
               )}
 
-              {visible.length === 0 && isFiltering && (
+              {total === 0 && (
                 <div className="rounded-2xl border border-line-subtle bg-subtle/40 px-4 py-6 text-center">
-                  <p className="text-sm font-medium text-fg">No products match your filters</p>
-                  <p className="mt-0.5 text-chips text-muted">Try another shelf, or clear the search.</p>
+                  <p className="text-sm font-medium text-fg">
+                    {isFiltering ? 'No products match your filters' : 'No products at this location yet'}
+                  </p>
+                  <p className="mt-0.5 text-chips text-muted">
+                    {isFiltering ? 'Try another shelf, or clear the search.' : 'The stands are still setting up.'}
+                  </p>
                 </div>
               )}
             </>

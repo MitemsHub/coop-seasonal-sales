@@ -5,7 +5,6 @@
 // so normal buying happens right here without jumping between hubs.
 'use client'
 
-import { useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import { PackageSearch, Store } from 'lucide-react'
 import ProtectedRoute from '../../components/ProtectedRoute'
@@ -13,7 +12,7 @@ import ExhibitionCycleHint from '../../components/ExhibitionCycleHint'
 import ContinueShoppingBanner from '../../components/ContinueShoppingBanner'
 import BackLink from '../../components/BackLink'
 import ExhibitionCatalog from '../../components/ExhibitionCatalog'
-import useExhibitionCatalog from '../../hooks/useExhibitionCatalog'
+import useExhibitionShop from '../../hooks/useExhibitionShop'
 import ModuleClosedPanel from '../../components/ModuleClosedPanel'
 import Skeleton from '../../components/ui/Skeleton'
 
@@ -21,9 +20,10 @@ const CATALOG_PAGE_SIZE = 24
 
 function AllProductsContent() {
   const router = useRouter()
-  const { catalog, error, loading } = useExhibitionCatalog()
+  const shop = useExhibitionShop({ pageSize: CATALOG_PAGE_SIZE })
+  const { catalog, loading, branchTotal, total } = shop
 
-  const productCount = useMemo(() => catalog?.products?.length || 0, [catalog])
+  const productCount = total || branchTotal
 
   // ── Closed state (only when the API explicitly says the market is closed) ──
   if (!loading && catalog && !catalog.open) {
@@ -94,12 +94,7 @@ function AllProductsContent() {
           </div>
 
           {/* Shared shopping surface — search, filters, paginated grid, sticky bar */}
-          <ExhibitionCatalog
-            catalog={catalog}
-            loading={loading}
-            error={error}
-            pageSize={CATALOG_PAGE_SIZE}
-          />
+          <ExhibitionCatalog shop={shop} />
         </div>
       </div>
     </ProtectedRoute>
