@@ -24,14 +24,41 @@ const STATUS_STYLES = {
   closed: 'neutral',
 }
 
+// Dates are stored as instants and read by admins in Nigeria, so the day is
+// always named in the co-op's own zone — never the server's or the viewer's.
 function fmtDate(iso) {
   if (!iso) return '—'
   try {
-    return new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+    return new Date(iso).toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'Africa/Lagos',
+    })
   } catch {
     return '—'
   }
 }
+
+// The day the admin originally picked, read back in the same zone: a start
+// written at 00:00 Nigerian time is the previous day in UTC, and slicing the
+// ISO string would show it a day early the next time the form is opened.
+function toDateInput(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Lagos',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d)
+}
+
+// A picked date is a Nigerian day, so the offset is explicit: "ends 14 Dec"
+// has to mean the end of 14 Dec, not 00:59 on the 15th.
+const dayStart = (date) => (date ? `${date}T00:00:00+01:00` : null)
+const dayEnd = (date) => (date ? `${date}T23:59:59+01:00` : null)
 
 // Exported so app/admin/exhibition/data/page.jsx can reuse the cycles UI
 // in-line (importing a named export from a client page keeps those modules
@@ -74,8 +101,8 @@ export function ExhibitionCyclesContent() {
       name: c.name || '',
       code: c.code || '',
       status: c.status || 'draft',
-      starts_at: c.starts_at ? String(c.starts_at).slice(0, 10) : '',
-      ends_at: c.ends_at ? String(c.ends_at).slice(0, 10) : '',
+      starts_at: toDateInput(c.starts_at),
+      ends_at: toDateInput(c.ends_at),
       vendor_deduction_rate_pct: c.vendor_deduction_rate_pct,
       loan_interest_rate_pct: c.loan_interest_rate_pct,
     })
@@ -93,8 +120,8 @@ export function ExhibitionCyclesContent() {
           name: form.name,
           code: form.code,
           status: form.status,
-          starts_at: form.starts_at ? `${form.starts_at}T00:00:00` : null,
-          ends_at: form.ends_at ? `${form.ends_at}T23:59:59` : null,
+          starts_at: dayStart(form.starts_at),
+          ends_at: dayEnd(form.ends_at),
           vendor_deduction_rate_pct: Number(form.vendor_deduction_rate_pct),
           loan_interest_rate_pct: Number(form.loan_interest_rate_pct),
         }),
@@ -122,8 +149,8 @@ export function ExhibitionCyclesContent() {
           name: form.name,
           code: form.code,
           status: form.status,
-          starts_at: form.starts_at ? `${form.starts_at}T00:00:00` : null,
-          ends_at: form.ends_at ? `${form.ends_at}T23:59:59` : null,
+          starts_at: dayStart(form.starts_at),
+          ends_at: dayEnd(form.ends_at),
           vendor_deduction_rate_pct: Number(form.vendor_deduction_rate_pct),
           loan_interest_rate_pct: Number(form.loan_interest_rate_pct),
         }),
