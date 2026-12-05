@@ -111,13 +111,14 @@ export default function ExhibitionCatalog({
         />
       ) : (
         <div className="shelf-grid grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-6 2xl:grid-cols-7">
-          {visible.map((p) => (
+          {visible.map((p, i) => (
             <ExhibitionProductCard
               key={p.id}
               p={p}
               qty={qtyOf(p.id)}
               onAdd={(d) => addToCart(p, d)}
               showVendor={showVendor}
+              eager={i < 4}
             />
           ))}
         </div>

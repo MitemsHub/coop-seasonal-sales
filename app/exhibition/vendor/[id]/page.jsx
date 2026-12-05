@@ -254,13 +254,14 @@ function VendorHubContent() {
                 />
               ) : (
                 <div className="shelf-grid grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-6 2xl:grid-cols-7">
-                  {products.map((p) => (
+                  {products.map((p, i) => (
                     <ExhibitionProductCard
                       key={p.id}
                       p={p}
                       qty={qtyOf(p.id)}
                       onAdd={(d) => addToCart(p, d)}
                       showVendor={false}
+                      eager={i < 4}
                     />
                   ))}
                 </div>

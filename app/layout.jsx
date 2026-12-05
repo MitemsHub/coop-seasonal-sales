@@ -37,10 +37,21 @@ export const viewport = {
   themeColor: '#1d6746',
 }
 
+// Product photos are served straight from Supabase Storage on another origin.
+// Opening that connection while the HTML is still parsing saves the TLS
+// handshake on the first row of images.
+const imageOrigin = process.env.NEXT_PUBLIC_SUPABASE_URL || ''
+
 export default function RootLayout({ children }) {
   return (
     <html lang="en" className={`${geist.variable} ${geistMono.variable}`} suppressHydrationWarning>
       <head>
+        {imageOrigin && (
+          <>
+            <link rel="preconnect" href={imageOrigin} crossOrigin="anonymous" />
+            <link rel="dns-prefetch" href={imageOrigin} />
+          </>
+        )}
         {/* Apply saved/system theme before first paint to avoid a flash.
             The theme is stored per role: theme:admin | theme:rep | theme:member | theme:guest,
             with a fallback to the legacy single 'theme' key. */}

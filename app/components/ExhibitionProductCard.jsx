@@ -16,7 +16,6 @@
 //     dims the whole photo, "Only N left" warns before the member scrolls on.
 //   - The details popup can add to the cart too, so a member who checked the
 //     photos is not sent back to the grid to buy.
-import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 import { Check, Minus, Plus, ShoppingCart, Store } from 'lucide-react'
@@ -86,7 +85,7 @@ function Stepper({ qty, max, name, onAdd, size = 'sm' }) {
   )
 }
 
-export default function ExhibitionProductCard({ p, qty, onAdd, showVendor = true }) {
+export default function ExhibitionProductCard({ p, qty, onAdd, showVendor = true, eager = false }) {
   const router = useRouter()
   const [viewOpen, setViewOpen] = useState(false)
   const [index, setIndex] = useState(0)
@@ -188,15 +187,24 @@ export default function ExhibitionProductCard({ p, qty, onAdd, showVendor = true
   // the card's edges (flush against the top).
   const image = (
     <div className="absolute inset-1.5">
-      <Image
-        src={thumbUrl(images[0], 500)}
+      {/* A plain <img> with a 1x/2x pair, like the big shops: a phone on a 1x
+          screen pulls a ~4 KB thumbnail instead of the 500px file, a retina
+          phone gets the sharp one. next/image is configured `unoptimized` in
+          this project, so it would send the same single file and ignore the
+          candidate set. */}
+      <img
+        src={thumbUrl(images[0], 400)}
+        srcSet={thumbSrcSet(images[0], 400)}
         alt={p.name}
-        fill
-        sizes="(max-width: 640px) 45vw, (max-width: 1024px) 30vw, 18vw"
+        // The first cards are above the fold; lazy-loading them delays the
+        // largest paint on every visit.
+        loading={eager ? 'eager' : 'lazy'}
+        fetchPriority={eager ? 'high' : 'auto'}
+        decoding="async"
+        draggable={false}
         // Contain, not cover: a photo the vendor framed themselves should show
         // in full instead of losing its edges to the card.
-        className="object-contain transition-transform duration-500 ease-sakani group-hover:scale-[1.03]"
-        loading="lazy"
+        className="h-full w-full object-contain transition-transform duration-500 ease-sakani group-hover:scale-[1.03]"
         onError={(e) => {
           e.currentTarget.src = PLACEHOLDER
         }}

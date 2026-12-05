@@ -5,6 +5,7 @@ import { existsSync } from 'fs'
 import { createClient } from '@/lib/supabaseServer'
 import { verify } from '@/lib/signingEdge'
 import { validateSession } from '@/lib/validation'
+import { sniffImageType, IMAGE_EXTENSION_BY_TYPE } from '@/lib/imageSignature'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -45,14 +46,8 @@ export async function POST(request) {
       return NextResponse.json({ error: 'SKU is required' }, { status: 400 })
     }
 
-    const typeToExt = {
-      'image/jpeg': 'jpg',
-      'image/jpg': 'jpg',
-      'image/png': 'png',
-      'image/webp': 'webp',
-    }
-    const extension = typeToExt[file.type]
-    if (!extension) {
+    const declaredTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp']
+    if (!declaredTypes.includes(file.type)) {
       return NextResponse.json({ error: 'Invalid file type. Only JPG, PNG and WebP are allowed.' }, { status: 400 })
     }
     if (file.size > 2 * 1024 * 1024) {
@@ -63,8 +58,15 @@ export async function POST(request) {
     }
 
     const bytes = Buffer.from(await file.arrayBuffer())
+    // The declared type is only a claim. Prove it from the bytes before storing
+    // anything in a public bucket, then label the object with what it is.
+    const mime = sniffImageType(bytes)
+    if (!mime) {
+      return NextResponse.json({ error: 'That file is not a JPG, PNG or WebP image.' }, { status: 400 })
+    }
+    const extension = IMAGE_EXTENSION_BY_TYPE[mime]
     // A file name cannot be trusted for the extension, so the stored name comes
-    // from the declared image type instead of the name the browser sent.
+    // from the image's real type instead of the name the browser sent.
     const safeSku = sku.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60) || 'image'
     const slotSuffix =
       slot > 1 ? `-${String(slot).padStart(2, '0')}-${Math.random().toString(36).slice(2, 8)}` : ''
@@ -77,12 +79,20 @@ export async function POST(request) {
 
       const { data: bucketInfo, error: bucketInfoErr } = await supabase.storage.getBucket(bucket)
       if (bucketInfoErr || !bucketInfo) {
-        await supabase.storage.createBucket(bucket, { public: true })
+        await supabase.storage.createBucket(bucket, {
+          public: true,
+          fileSizeLimit: 2 * 1024 * 1024,
+          allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
+        })
       }
 
+      // The URL is versioned (?v=…), so the file behind it never changes: cache
+      // it for a year instead of the one-hour default and repeat views cost
+      // nothing. That is most of why product grids felt slow on a phone.
       const { error: upErr } = await supabase.storage.from(bucket).upload(path, bytes, {
-        contentType: file.type,
+        contentType: mime,
         upsert: true,
+        cacheControl: '31536000',
       })
       if (!upErr) {
         const { data: pub } = await supabase.storage.from(bucket).getPublicUrl(path)

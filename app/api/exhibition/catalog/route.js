@@ -50,6 +50,10 @@ const PRODUCT_COLS =
 // products must show all of them, not stop at the cap.
 const PAGE = 1000
 
+// One Supabase round trip costs roughly 0.6s from the app's region, so ten
+// 1,000-row pages fetched one after another took over five seconds before a
+// single product reached the member. Ask the first page for the exact count,
+// then fetch every remaining page together: two round trips, not eleven.
 async function loadProducts(supabase, cycleId) {
   let lastError = null
   for (const extra of [
@@ -59,28 +63,37 @@ async function loadProducts(supabase, cycleId) {
     ', description',
     '',
   ]) {
-    const rows = []
-    let failed = null
-    for (let from = 0; ; from += PAGE) {
-      const res = await supabase
+    const page = (from) =>
+      supabase
         .from('exhibition_products')
-        .select(PRODUCT_COLS + extra)
+        .select(PRODUCT_COLS + extra, { count: 'exact' })
         .eq('cycle_id', cycleId)
         .eq('status', 'active')
         .eq('approval_status', 'approved')
         .order('name')
         .order('id')
         .range(from, from + PAGE - 1)
-      if (res.error) {
-        failed = res.error
-        break
-      }
-      rows.push(...(res.data || []))
-      if ((res.data || []).length < PAGE) break
+
+    const first = await page(0)
+    if (first.error) {
+      lastError = first.error
+      if (!/description|discount_pct|image_urls|schema cache/i.test(String(first.error.message || ''))) break
+      continue
     }
-    if (!failed) return { data: rows, error: null }
-    lastError = failed
-    if (!/description|discount_pct|image_urls|schema cache/i.test(String(failed.message || ''))) break
+
+    const rows = [...(first.data || [])]
+    const pageCount = Math.ceil(Number(first.count || 0) / PAGE)
+    if (pageCount > 1) {
+      const rest = await Promise.all(Array.from({ length: pageCount - 1 }, (_, i) => page((i + 1) * PAGE)))
+      const failed = rest.find((r) => r.error)
+      if (failed) {
+        lastError = failed.error
+        if (!/description|discount_pct|image_urls|schema cache/i.test(String(failed.error.message || ''))) break
+        continue
+      }
+      for (const r of rest) rows.push(...(r.data || []))
+    }
+    return { data: rows, error: null }
   }
   return { data: null, error: lastError }
 }
@@ -104,6 +117,25 @@ async function loadVendors(supabase, cycleId) {
   const full = await query(`${VENDOR_COLS}, about, category`)
   if (!full.error) return full
   return query(VENDOR_COLS)
+}
+
+// A warm instance answers many members of the same branch in the same minute,
+// and the catalogue reads are the expensive part (two waves plus ~600KB of
+// rows). Keep the season's rows for 20 seconds: a newly approved product shows
+// up within that, and every other page load skips the reads entirely. Branch
+// participation and the member's own numbers are never cached here.
+const CATALOG_TTL_MS = 20_000
+const catalogCache = globalThis.__exhibitionCatalogCache || (globalThis.__exhibitionCatalogCache = new Map())
+
+async function loadCatalogCached(supabase, cycleId) {
+  const hit = catalogCache.get(cycleId)
+  if (hit && Date.now() - hit.at < CATALOG_TTL_MS) return hit.core
+  const core = await loadCatalogCore(supabase, cycleId)
+  if (!core.productsRes.error) {
+    if (catalogCache.size > 8) catalogCache.clear()
+    catalogCache.set(cycleId, { at: Date.now(), core })
+  }
+  return core
 }
 
 async function loadCatalogCore(supabase, cycleId) {
@@ -134,11 +166,20 @@ export async function GET(req) {
 
     // Member lookup — still needed for negotiated prices and member info,
     // but no longer used to filter which exhibitions are visible.
-    const { data: member, error: mErr } = await supabase
-      .from('members')
-      .select('member_id, full_name, branch_id, branches:branch_id(code, name)')
-      .eq('member_id', memberId)
-      .maybeSingle()
+    // These three reads do not depend on each other and each costs a round
+    // trip, so they go out together instead of one after another.
+    const cycleCols = 'id, name, code, status, starts_at, ends_at, loan_interest_rate_pct'
+    const [memberRes, activeRes, latestRes] = await Promise.all([
+      supabase
+        .from('members')
+        .select('member_id, full_name, branch_id, branches:branch_id(code, name)')
+        .eq('member_id', memberId)
+        .maybeSingle(),
+      supabase.from('exhibition_cycles').select(cycleCols).eq('status', 'active').order('created_at', { ascending: false }).limit(2),
+      supabase.from('exhibition_cycles').select(cycleCols).order('created_at', { ascending: false }).maybeSingle(),
+    ])
+    const member = memberRes.data
+    const mErr = memberRes.error
     if (mErr) {
       if (isMissingTable(mErr, 'exhibition')) {
         return NextResponse.json(
@@ -157,20 +198,11 @@ export async function GET(req) {
     // ── The active season ────────────────────────────────────────
     // "Live" = status 'active' AND its date window is open (auto-closes when
     // ends_at passes, even without admin action).
-    const { data: activeRows } = await supabase
-      .from('exhibition_cycles')
-      .select('id, name, code, status, starts_at, ends_at, loan_interest_rate_pct')
-      .eq('status', 'active')
-      .order('created_at', { ascending: false })
-      .limit(2)
+    const activeRows = activeRes.data
 
     // Fallback to the latest cycle (any status) so the UI can still show
     // draft/closed season info (e.g. "opens on …").
-    const { data: latest } = await supabase
-      .from('exhibition_cycles')
-      .select('id, name, code, status, starts_at, ends_at, loan_interest_rate_pct')
-      .order('created_at', { ascending: false })
-      .maybeSingle()
+    const latest = latestRes.data
 
     // The season is open by STATUS; the dates belong to each branch's window.
     // A cycle whose global window has passed can still serve a branch that is
@@ -184,7 +216,7 @@ export async function GET(req) {
     const cycleOpen = !!activeCycle
     const cycleId = Number(cycle.id)
 
-    const { vendorsRes, categoriesRes, productsRes } = await loadCatalogCore(supabase, cycleId)
+    const { vendorsRes, categoriesRes, productsRes } = await loadCatalogCached(supabase, cycleId)
 
     if (productsRes.error && isMissingTable(productsRes.error, 'exhibition')) {
       return NextResponse.json(
@@ -198,15 +230,20 @@ export async function GET(req) {
     // vendors and stock, but they all belong to the one season.
     const allProducts = productsRes.data || []
     const branchIdsInCycle = [...new Set(allProducts.map((p) => Number(p.branch_id)).filter((n) => Number.isFinite(n) && n > 0))]
-    const { data: branchRows } = branchIdsInCycle.length
-      ? await supabase.from('branches').select('id, code, name').in('id', branchIdsInCycle)
-      : { data: [] }
+    // The branch names and the season's participation rows are independent
+    // reads — fetch them at the same time.
+    const [branchRowsRes, branchAccess] = await Promise.all([
+      branchIdsInCycle.length
+        ? supabase.from('branches').select('id, code, name').in('id', branchIdsInCycle)
+        : Promise.resolve({ data: [] }),
+      loadBranchAccess(supabase, cycle),
+    ])
+    const branchRows = branchRowsRes.data
     const branchById = new Map((branchRows || []).map((b) => [Number(b.id), b]))
 
     // A branch also has to be participating and selling in this season. A
     // finished location keeps its goods and history, but must not appear in
     // the member's pickup list while it winds down or is closed.
-    const branchAccess = await loadBranchAccess(supabase, cycle)
     const openBranchIds = branchIdsInCycle.filter((bid) => branchAccess(bid).openForOrders)
     const availableBranches = openBranchIds
       .map((bid) => branchById.get(bid))
@@ -231,15 +268,20 @@ export async function GET(req) {
       0
     const selectedBranch = branchById.get(selectedBranchId) || null
     const products = allProducts.filter((p) => Number(p.branch_id) === selectedBranchId)
-    const productIds = products.map((p) => p.id)
-
     // Units other members are holding in their carts are not for sale. The
     // catalogue advertises what is actually left, not the raw shelf count.
-    const { data: holdRows } = productIds.length
+    //
+    // This used to pass every product id to `.in()` — 9,148 of them for Abuja —
+    // which PostgREST rejects with 431 "Request Header Fields Too Large". The
+    // read failed silently, so a big branch's held stock was ignored and a
+    // member could buy what another cart was already holding. Ask by branch
+    // instead: one small, exact query.
+    const { data: holdRows } = selectedBranchId
       ? await supabase
           .from('exhibition_stock_holds')
-          .select('product_id, qty')
-          .in('product_id', productIds)
+          .select('product_id, qty, products:product_id!inner(cycle_id, branch_id)')
+          .eq('products.cycle_id', cycleId)
+          .eq('products.branch_id', selectedBranchId)
           .gt('expires_at', new Date().toISOString())
           .neq('member_id', memberId)
       : { data: [] }
