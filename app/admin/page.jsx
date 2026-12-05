@@ -14,7 +14,6 @@ import {
   Clock,
   Coins,
   Package,
-  Percent,
   PiggyBank,
   RefreshCw,
   Send,
@@ -172,8 +171,7 @@ function FoodDashboard({ loading, data }) {
         <StatCard loading={loading} icon={Send} title="Posted" value={loading ? '' : Math.max(0, (totals.totalPosted ?? 0) - (totals.totalDelivered ?? 0)).toLocaleString()} delta="awaiting delivery" trend="flat" href="/admin/food/posted" />
         <StatCard loading={loading} icon={Truck} title="Delivered" value={loading ? '' : (totals.totalDelivered ?? 0).toLocaleString()} delta="completed" trend="flat" href="/admin/food/delivered" />
         <StatCard loading={loading} featured icon={Banknote} title="Total order value" value={loading ? '' : naira(amounts.totalAll)} delta="loan + savings + cash" trend="flat" href="/admin/food/reports" />
-        <StatCard loading={loading} icon={Wallet} title="Loan value" value={loading ? '' : naira(amounts.loansPrincipal)} delta="excl. interest" trend="flat" href="/admin/food/reports" />
-        <StatCard loading={loading} icon={Percent} title="Loan interest" value={loading ? '' : naira(amounts.loansInterest)} delta="interest portion" trend="flat" href="/admin/food/reports" />
+        <StatCard loading={loading} icon={Wallet} title="Loan principal" value={loading ? '' : naira(amounts.loansPrincipal)} delta={`Interest: ${naira(amounts.loansInterest)} · Total: ${naira(amounts.loansTotal ?? Number(amounts.loansPrincipal || 0) + Number(amounts.loansInterest || 0))}`} trend="flat" href="/admin/food/reports" />
         <StatCard loading={loading} icon={PiggyBank} title="Savings" value={loading ? '' : naira(amounts.savings)} delta="recorded line amounts" trend="flat" href="/admin/food/reports" />
         <StatCard loading={loading} icon={Coins} title="Cash" value={loading ? '' : naira(amounts.cash)} delta="recorded line amounts" trend="flat" href="/admin/food/reports" />
       </div>
@@ -323,11 +321,17 @@ function FoodDashboard({ loading, data }) {
    ═══════════════════════════════════════════════════════════════════ */
 function RamDashboard({ loading, data }) {
   const ramTotals = data?.ram?.totals || {}
-  // Ram value splits like the food cards: principal (amount minus interest) and
-  // its own interest card, so the loan breakdown is visible on this dashboard too.
-  const ramPrincipal = Math.max(0, Number(ramTotals.amount || 0) - Number(ramTotals.loan_interest || 0))
   const byStatus = data?.ram?.byStatus || []
   const byPayment = data?.ram?.byPayment || []
+  // Ram value splits like the food cards. The loan figures come from the Loan
+  // row of By Payment: `totals.amount` is every Ram order (cash and savings
+  // included), so subtracting interest from it would report a loan principal
+  // that is really principal + cash + savings. The report page derives it the
+  // same way from the Loan row.
+  const ramLoan = byPayment.find((p) => String(p.key || '') === 'Loan') || { orders: 0, amount: 0, loan_interest: 0 }
+  const ramLoanTotal = Number(ramLoan.amount || 0)
+  const ramLoanInterest = Number(ramLoan.loan_interest || 0)
+  const ramLoanPrincipal = Math.max(0, ramLoanTotal - ramLoanInterest)
   const byLocation = data?.ram?.byLocation || []
   // Payment-split cards like the food dashboard — savings and cash come from the
   // per-payment aggregates the summary already computes.
@@ -358,8 +362,7 @@ function RamDashboard({ loading, data }) {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard loading={loading} icon={ClipboardList} title="Ram orders" value={loading ? '' : (ramTotals.orders ?? 0).toLocaleString()} delta="this cycle" trend="flat" href="/admin/ram/reports" />
         <StatCard loading={loading} featured icon={Banknote} title="Total value" value={loading ? '' : naira(ramTotals.amount)} delta="this cycle" trend="flat" href="/admin/ram/reports" />
-        <StatCard loading={loading} icon={Wallet} title="Loan value" value={loading ? '' : naira(ramPrincipal)} delta="excl. interest" trend="flat" href="/admin/ram/reports" />
-        <StatCard loading={loading} icon={Percent} title="Ram interest" value={loading ? '' : naira(ramTotals.loan_interest)} delta="interest portion" trend="flat" href="/admin/ram/reports" />
+        <StatCard loading={loading} icon={Wallet} title="Loan principal" value={loading ? '' : naira(ramLoanPrincipal)} delta={`Interest: ${naira(ramLoanInterest)} · Total: ${naira(ramLoanTotal)}`} trend="flat" href="/admin/ram/reports" />
         <StatCard loading={loading} icon={PiggyBank} title="Savings" value={loading ? '' : naira(ramSavings)} delta="recorded amounts" trend="flat" href="/admin/ram/reports" />
         <StatCard loading={loading} icon={Coins} title="Cash" value={loading ? '' : naira(ramCash)} delta="recorded amounts" trend="flat" href="/admin/ram/reports" />
         <StatCard loading={loading} icon={Truck} title="Total quantity" value={loading ? '' : (ramTotals.qty ?? 0).toLocaleString()} delta="units ordered" trend="flat" href="/admin/ram/reports" />
@@ -478,7 +481,11 @@ function ExhibitionDashboard({ loading, data }) {
         <StatCard loading={loading} icon={Package} title="Vendors" value={loading ? '' : (summary.vendors ?? 0).toLocaleString()} delta={`${summary.orders ?? 0} invoices`} trend="flat" href="/admin/exhibition/vendors" />
         <StatCard loading={loading} icon={ClipboardList} title="Orders" value={loading ? '' : (summary.orders ?? 0).toLocaleString()} delta={`${byStatus.Cancelled ?? 0} cancelled`} trend="flat" href="/admin/exhibition/reports" />
         <StatCard loading={loading} featured icon={Banknote} title="Total value" value={loading ? '' : naira(amounts.total)} delta="non-cancelled, this cycle" trend="flat" href="/admin/exhibition/reports" />
-        <StatCard loading={loading} icon={Wallet} title="Loan" value={loading ? '' : naira(amounts.loans)} delta="loan orders" trend="flat" href="/admin/exhibition/reports" />
+        {/* Loan reads as the principal with interest and total beneath it, the
+            way the Report card shows it. The card used to show `amounts.loans`,
+            which is principal + interest — the same money as the Total value
+            card, so the two never agreed. */}
+        <StatCard loading={loading} icon={Wallet} title="Loan principal" value={loading ? '' : naira(summary.loanPrincipal)} delta={`Interest: ${naira(summary.loanInterest)} · Total: ${naira(summary.loanTotal)}`} trend="flat" href="/admin/exhibition/reports" />
         <StatCard loading={loading} icon={PiggyBank} title="Savings" value={loading ? '' : naira(amounts.savings)} delta="savings orders" trend="flat" href="/admin/exhibition/reports" />
         <StatCard loading={loading} icon={Clock} title="Pending" value={loading ? '' : (byStatus.Pending ?? 0).toLocaleString()} delta="awaiting approval" trend="flat" href="/admin/exhibition/pending" />
         <StatCard loading={loading} icon={Send} title="Approved" value={loading ? '' : (byStatus.Approved ?? 0).toLocaleString()} delta="ready for member confirmation" trend="flat" href="/admin/exhibition/approved" />
