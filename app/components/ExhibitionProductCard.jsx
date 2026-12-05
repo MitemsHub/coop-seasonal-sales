@@ -88,6 +88,7 @@ function Stepper({ qty, max, name, onAdd, size = 'sm' }) {
 export default function ExhibitionProductCard({ p, qty, onAdd, showVendor = true, eager = false }) {
   const router = useRouter()
   const [viewOpen, setViewOpen] = useState(false)
+  const [details, setDetails] = useState(null)
   const [index, setIndex] = useState(0)
   const [added, setAdded] = useState(false)
   const addedTimer = useRef(null)
@@ -95,8 +96,31 @@ export default function ExhibitionProductCard({ p, qty, onAdd, showVendor = true
 
   useEffect(() => () => clearTimeout(addedTimer.current), [])
 
+  // The catalogue list carries the cover only. The rest of the gallery and the
+  // description are read once, the first time this card's details are opened —
+  // shipping every product's photos and copy with the list cost 3.5MB a page.
+  // The browser caches the answer, so opening it again is free.
+  useEffect(() => {
+    if (!viewOpen || details) return undefined
+    let cancelled = false
+    fetch(`/api/exhibition/product-detail?id=${p.id}`)
+      .then((r) => r.json())
+      .then((json) => {
+        if (!cancelled && json?.ok) setDetails(json)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [viewOpen, details, p.id])
+
   const images =
-    Array.isArray(p.images) && p.images.length ? p.images : [p.image_url || PLACEHOLDER]
+    details?.images?.length
+      ? details.images
+      : Array.isArray(p.images) && p.images.length
+        ? p.images
+        : [p.image_url || PLACEHOLDER]
+  const description = details?.description || p.description || ''
   const safeIndex = Math.min(index, images.length - 1)
   const many = images.length > 1
 
@@ -464,13 +488,13 @@ export default function ExhibitionProductCard({ p, qty, onAdd, showVendor = true
               <span className="rounded-full bg-subtle px-1.5 py-0.5 font-medium text-muted">{p.category_name}</span>
             )}
           </p>
-          {!!p.description && (
+          {!!description && (
             <div className="border-t border-line-subtle pt-3">
               <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">Description</h4>
               {/* Long descriptions scroll inside the popup instead of stretching
                   it past the viewport, which on phones pushed Close off-screen. */}
               <p className="mt-1 max-h-40 overflow-y-auto overscroll-contain whitespace-pre-line break-words pr-1 text-sm leading-relaxed text-fg">
-                {p.description}
+                {description}
               </p>
             </div>
           )}

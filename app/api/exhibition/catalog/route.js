@@ -16,7 +16,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
 import { resolveMemberScope } from '@/lib/memberScope'
-import { cleanProductImages } from '@/lib/exhibitionProductImages'
 import { vendorShelfLabels } from '@/lib/exhibitionShelf'
 import { vendorAbout, vendorDeclared } from '@/lib/exhibitionVendorCategories'
 import { loadBranchAccess } from '@/lib/exhibitionBranchAccess'
@@ -56,13 +55,11 @@ const PAGE = 1000
 // then fetch every remaining page together: two round trips, not eleven.
 async function loadProducts(supabase, cycleId) {
   let lastError = null
-  for (const extra of [
-    ', description, discount_pct, image_urls',
-    ', description, image_urls',
-    ', description, discount_pct',
-    ', description',
-    '',
-  ]) {
+  // The list carries the cover, not the gallery or the description: those are
+  // fetched the first time a member opens the product. Shipping every product's
+  // photo list and copy put 3.5MB in this response for the sixteen cards
+  // actually on screen.
+  for (const extra of [', discount_pct', '']) {
     const page = (from) =>
       supabase
         .from('exhibition_products')
@@ -302,7 +299,6 @@ export async function GET(req) {
         category_id: p.category_id ? Number(p.category_id) : null,
         category_name: p.categories?.name || '',
         name: p.name,
-        description: p.description || '',
         sku: p.sku,
         unit: p.unit,
         price,
@@ -312,8 +308,6 @@ export async function GET(req) {
         negotiated_note: '',
         qty: p.qty === null ? null : Math.max(0, Number(p.qty) - (heldByOthers.get(Number(p.id)) || 0)),
         image_url: p.image_url || '',
-        // Ordered photos for the carousel; the first entry is the cover.
-        images: cleanProductImages([...(Array.isArray(p.image_urls) ? p.image_urls : []), p.image_url]),
       }
     })
 
