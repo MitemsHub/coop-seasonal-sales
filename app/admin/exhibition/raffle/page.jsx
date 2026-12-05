@@ -10,7 +10,7 @@
 // drawn first — each member's chance of being on the wheel times their chance
 // of winning it still comes out equal, so nobody is favoured.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { RefreshCw, Ticket, Trophy } from 'lucide-react'
+import { Mail, RefreshCw, Search, Ticket, Trophy } from 'lucide-react'
 import ProtectedRoute from '../../../components/ProtectedRoute'
 import Badge from '../../../components/ui/Badge'
 import Button from '../../../components/ui/Button'
@@ -71,6 +71,28 @@ function shuffle(list) {
     ;[a[i], a[j]] = [a[j], a[i]]
   }
   return a
+}
+
+// One prize per member: a winner is out of the running for the rest of the
+// season. Ids are normalised exactly as the tickets are, so case or stray
+// spaces in either table cannot slip a past winner back onto the wheel.
+function winnerIds(draws, ...extraIds) {
+  const seen = new Set()
+  for (const d of draws || []) {
+    const id = String(d?.winner_member_id ?? '').trim().toUpperCase()
+    if (id) seen.add(id)
+  }
+  for (const raw of extraIds) {
+    const id = String(raw ?? '').trim().toUpperCase()
+    if (id) seen.add(id)
+  }
+  return seen
+}
+
+function excludingWinners(list, draws, ...extraIds) {
+  const won = winnerIds(draws, ...extraIds)
+  if (!won.size) return list
+  return list.filter((e) => !won.has(String(e?.member_id ?? '').trim().toUpperCase()))
 }
 
 function lastName(member) {
@@ -180,9 +202,17 @@ export default function ExhibitionRafflePage() {
   const [rotation, setRotation] = useState(0)
   const [spinning, setSpinning] = useState(false)
   const [winner, setWinner] = useState(null)
+  // True once the wheel on screen has produced a winner. Its finalists stay put
+  // so the result can be read beside the slice that won, but the next spin must
+  // draw a fresh set — otherwise the members left off this wheel could never
+  // win again, and a second draw would be rigged against 90% of the tickets.
+  const [wheelUsed, setWheelUsed] = useState(false)
   // Audit trail: every completed spin is stored server-side, and the page
   // reloads this season's past draws alongside the entries.
   const [draws, setDraws] = useState([])
+  // Emailing the winner: whose mail is in flight, and what the desk was told.
+  const [mailing, setMailing] = useState('')
+  const [mailNote, setMailNote] = useState(null)
   const [drawNote, setDrawNote] = useState('')
   // The qualifying amount the entries on screen were actually loaded with. The
   // input box can be edited afterwards, so a draw must record this figure (not
@@ -192,6 +222,9 @@ export default function ExhibitionRafflePage() {
   // ends level with the wheel instead of running on for every ticket in the hat.
   const [ticketPage, setTicketPage] = useState(1)
   const [ticketPageSize, setTicketPageSize] = useState(10)
+  // A search is a view of the holder list, never a filter on who can win: the
+  // wheel is drawn from every ticket even while a name is being looked up.
+  const [search, setSearch] = useState('')
   const timer = useRef(null)
 
   const load = useCallback(async (opts = {}) => {
@@ -215,16 +248,21 @@ export default function ExhibitionRafflePage() {
       setEntries(json.entries || [])
       // A new season or qualifying amount is a new list; stay on its first page.
       setTicketPage(1)
+      setSearch('')
       setTotals(json.totals || { members: 0, orders: 0, amount: 0, shopping_members: 0 })
       setLoadedMin(Number(json.min_amount ?? nextMin ?? 0) || 0)
-      setPool(shuffle(json.entries || []).slice(0, MAX_SLICES))
-      setWinner(null)
-
-      // Past draws are scoped to the season the entries came from.
-      const drawQs = new URLSearchParams({ limit: '25' })
+      // Past draws are scoped to the season the entries came from, and read
+      // before the wheel is built: a member who has already won is out of the
+      // running, so the wheel must not put them back in it.
+      const drawQs = new URLSearchParams({ limit: '100' })
       if (json.cycle?.id) drawQs.set('cycle_id', String(json.cycle.id))
-      const drawRes = await fetch(`/api/admin/exhibition/raffle/draws?${drawQs}`, { cache: 'no-store' })
-      const drawJson = await drawRes.json().catch(() => null)
+      let drawJson = null
+      try {
+        const drawRes = await fetch(`/api/admin/exhibition/raffle/draws?${drawQs}`, { cache: 'no-store' })
+        drawJson = await drawRes.json().catch(() => null)
+      } catch {
+        drawJson = null
+      }
       if (drawJson?.ok) {
         setDraws(drawJson.draws || [])
         setDrawNote(
@@ -232,7 +270,14 @@ export default function ExhibitionRafflePage() {
             ? `Draws are not being saved yet — run ${drawJson.migration_file || 'the raffle-draws migration'}, then reload.`
             : ''
         )
+      } else {
+        // Nobody can be ruled out if the winners could not be read, so say so
+        // rather than quietly letting a past winner back onto the wheel.
+        setDrawNote('Past winners could not be checked — the wheel may include someone who has already won.')
       }
+      setPool(shuffle(excludingWinners(json.entries || [], drawJson?.ok ? drawJson.draws : [])).slice(0, MAX_SLICES))
+      setWheelUsed(false)
+      setWinner(null)
     } catch (e) {
       setMsg({ type: 'error', text: e?.message || 'Failed to load raffle entries' })
     } finally {
@@ -252,11 +297,14 @@ export default function ExhibitionRafflePage() {
   const redrawFinalists = () => {
     if (spinning) return
     setWinner(null)
-    setPool(shuffle(entries).slice(0, MAX_SLICES))
+    // The winner on screen is left out even if its audit row is still in flight,
+    // so a redraw pressed in the second after a spin cannot put them back in.
+    setPool(shuffle(excludingWinners(entries, draws, winner?.member_id)).slice(0, MAX_SLICES))
+    setWheelUsed(false)
   }
 
   const recordDraw = useCallback(
-    async (winnerEntry) => {
+    async (winnerEntry, finalists) => {
       if (!cycle?.id || !winnerEntry) return
       try {
         const res = await fetch('/api/admin/exhibition/raffle/draws', {
@@ -265,7 +313,7 @@ export default function ExhibitionRafflePage() {
           body: JSON.stringify({
             cycle_id: cycle.id,
             min_amount: loadedMin,
-            finalists: pool,
+            finalists: finalists || pool,
             winner_member_id: winnerEntry.member_id,
           }),
         })
@@ -283,10 +331,57 @@ export default function ExhibitionRafflePage() {
     [cycle?.id, loadedMin, pool]
   )
 
+  // Email the winner on screen, or one from a recorded draw. The address never
+  // passes through the page: the server reads it from the member's record and
+  // reports it back masked, so a mistake is visible without exposing it.
+  const emailWinner = useCallback(
+    async (entry) => {
+      if (!cycle?.id || !entry?.member_id) return
+      setMailing(entry.member_id)
+      setMailNote(null)
+      try {
+        const res = await fetch('/api/admin/exhibition/raffle/notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cycle_id: cycle.id,
+            member_id: entry.member_id,
+            amount: Number(entry.amount) || 0,
+            orders: Number(entry.orders) || 0,
+          }),
+        })
+        const json = await res.json().catch(() => null)
+        if (!res.ok || !json?.ok) throw new Error(json?.error || 'The email was not sent.')
+        setMailNote({ type: 'ok', memberId: entry.member_id, text: `Winner email sent to ${json.sent_to}.` })
+      } catch (e) {
+        setMailNote({ type: 'error', memberId: entry.member_id, text: e?.message || 'The email was not sent.' })
+      } finally {
+        setMailing('')
+      }
+    },
+    [cycle?.id]
+  )
+
   const spin = () => {
-    if (spinning || !pool.length) return
-    const index = randomIndex(pool.length)
-    const seg = 360 / pool.length
+    if (spinning) return
+    // A wheel that has already produced a winner is refreshed here, at the
+    // start of the next spin, rather than the moment the draw was recorded:
+    // the winner stays next to the slice that won it until the desk turns the
+    // wheel again. Everyone in `entries` is back on the new set, so no member
+    // can be shut out by a wheel they were not drawn onto.
+    // The winner just shown is excluded even if the record of that draw has not
+    // come back yet, so a member can never be handed a second prize by a wheel
+    // that was built before the audit row landed.
+    const next = wheelUsed
+      ? shuffle(excludingWinners(entries, draws, winner?.member_id)).slice(0, MAX_SLICES)
+      : pool
+    if (!next.length) return
+    if (wheelUsed) {
+      setPool(next)
+      setWheelUsed(false)
+    }
+    const index = randomIndex(next.length)
+    const seg = 360 / next.length
     const target = (360 - (index + 0.5) * seg) % 360
     const current = ((rotation % 360) + 360) % 360
     const delta = (target - current + 360) % 360
@@ -295,20 +390,40 @@ export default function ExhibitionRafflePage() {
     setRotation(rotation + 360 * 6 + delta)
     timer.current = setTimeout(() => {
       setSpinning(false)
-      setWinner(pool[index])
+      setWinner(next[index])
+      // This wheel has now had its draw; the next spin will refresh it.
+      setWheelUsed(true)
       // Record only once the wheel has settled, so the audit row can never
-      // claim a winner the desk did not see.
-      recordDraw(pool[index])
+      // claim a winner the desk did not see. The finalists are passed with the
+      // winner because `pool` is about to be replaced by the fresh set.
+      recordDraw(next[index], next)
     }, SPIN_MS + 150)
   }
 
   const qualifyingLabel = cycle?.name || cycle?.code || 'this season'
-  // Rank is the member's place in the whole list, not in the page, so page 2
-  // starts at 11 rather than numbering every page from one.
-  const ticketPageCount = Math.max(1, Math.ceil(entries.length / ticketPageSize))
+  // Who is still in the running. `entries` stays whole so the desk can see and
+  // email a past winner; only the wheel is drawn from those who have not won.
+  const wonById = winnerIds(draws)
+  const eligibleEntries = entries.filter(
+    (e) => !wonById.has(String(e.member_id ?? '').trim().toUpperCase())
+  )
+  // The search narrows what the desk is looking at, not who is in the hat: the
+  // wheel and the draw always use the full `entries` list.
+  const needle = search.trim().toLowerCase()
+  const matchingEntries = needle
+    ? entries.filter((e) =>
+        [e.member_name, e.member_id, e.phone, e.branch_name, e.branch_code].some((v) =>
+          String(v || '').toLowerCase().includes(needle)
+        )
+      )
+    : entries
+  // Rank is the member's place in the whole list, not in the page or in the
+  // search results, so a member found by search still shows their real standing.
+  const rankById = new Map(entries.map((e, i) => [e.member_id, i + 1]))
+  const ticketPageCount = Math.max(1, Math.ceil(matchingEntries.length / ticketPageSize))
   const ticketPageSafe = Math.min(Math.max(1, ticketPage), ticketPageCount)
   const ticketOffset = (ticketPageSafe - 1) * ticketPageSize
-  const pagedEntries = entries.slice(ticketOffset, ticketOffset + ticketPageSize)
+  const pagedEntries = matchingEntries.slice(ticketOffset, ticketOffset + ticketPageSize)
 
   return (
     <ProtectedRoute allowedRoles={['admin']}>
@@ -402,8 +517,12 @@ export default function ExhibitionRafflePage() {
                 <div className="text-xs font-medium uppercase tracking-wide text-muted">
                   Tickets in the hat
                 </div>
-                <div className="mt-1 text-lg font-bold tabular-nums text-fg">{totals.members}</div>
-                <div className="mt-0.5 text-xs text-muted">One ticket per qualifying member</div>
+                <div className="mt-1 text-lg font-bold tabular-nums text-fg">{eligibleEntries.length}</div>
+                <div className="mt-0.5 text-xs text-muted">
+                  {wonById.size
+                    ? `One ticket per member · ${wonById.size} winner${wonById.size === 1 ? '' : 's'} out of the running`
+                    : 'One ticket per qualifying member'}
+                </div>
               </div>
               <div className="rounded-xl border border-line bg-surface px-4 py-3">
                 <div className="text-xs font-medium uppercase tracking-wide text-muted">
@@ -420,7 +539,7 @@ export default function ExhibitionRafflePage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-fg">The wheel</h2>
                   <Badge tone="neutral">
-                    {pool.length} of {entries.length} on the wheel
+                    {pool.length} of {eligibleEntries.length} on the wheel
                   </Badge>
                 </div>
 
@@ -428,6 +547,11 @@ export default function ExhibitionRafflePage() {
                   <p className="py-10 text-center text-sm text-muted">
                     No member reached {naira(minAmount)} in {qualifyingLabel} yet. Lower the
                     qualifying amount or pick another season.
+                  </p>
+                ) : eligibleEntries.length === 0 ? (
+                  <p className="py-10 text-center text-sm text-muted">
+                    Every qualifying member has already won this season, so there is nobody left to
+                    draw. The winners are listed under Past draws.
                   </p>
                 ) : (
                   <>
@@ -443,7 +567,14 @@ export default function ExhibitionRafflePage() {
                     {entries.length > MAX_SLICES && (
                       <p className="text-center text-xs text-muted">
                         More entries than slices: the wheel shows {MAX_SLICES} randomly drawn
-                        finalists. Every entry has the same chance overall.
+                        finalists, refreshed from the {eligibleEntries.length} members still in the
+                        running before each spin after a winner.
+                      </p>
+                    )}
+                    {wonById.size > 0 && (
+                      <p className="text-center text-xs text-muted">
+                        {wonById.size} past winner{wonById.size === 1 ? '' : 's'} removed from the
+                        wheel.
                       </p>
                     )}
                   </>
@@ -468,7 +599,31 @@ export default function ExhibitionRafflePage() {
                       Shopped {naira(winner.amount)} in {winner.orders} order
                       {winner.orders === 1 ? '' : 's'}
                     </div>
+                    <div className="mt-3">
+                      <Button
+                        variant="secondary"
+                        leftIcon={Mail}
+                        loading={mailing === winner.member_id}
+                        onClick={() => emailWinner(winner)}
+                      >
+                        Email the winner
+                      </Button>
+                      {mailNote?.memberId === winner.member_id && (
+                        <p
+                          className={`mt-1.5 text-xs ${mailNote.type === 'error' ? 'text-danger-fg' : 'text-success-fg'}`}
+                        >
+                          {mailNote.text}
+                        </p>
+                      )}
+                    </div>
                   </div>
+                )}
+
+                {winner && (
+                  <p className="mt-2 text-center text-xs text-muted">
+                    The next spin draws a fresh set from the {eligibleEntries.length} tickets still
+                    in the running.
+                  </p>
                 )}
               </Card>
 
@@ -486,8 +641,32 @@ export default function ExhibitionRafflePage() {
                     {naira(loadedMin)}. Press Load entries to apply the new amount.
                   </p>
                 )}
-                {entries.length === 0 ? (
-                  <p className="text-sm text-muted">No qualifying members.</p>
+                <div className="relative mt-3">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+                  <Input
+                    type="search"
+                    value={search}
+                    onChange={(e) => {
+                      setSearch(e.target.value)
+                      setTicketPage(1)
+                    }}
+                    placeholder="Search name, member ID, phone or branch…"
+                    aria-label="Search ticket holders"
+                    className="pl-9"
+                  />
+                </div>
+                {needle && (
+                  <p className="mt-1.5 text-xs text-muted">
+                    {matchingEntries.length} of {entries.length} ticket holders match. The wheel is
+                    still drawn from all {entries.length}.
+                  </p>
+                )}
+                {matchingEntries.length === 0 ? (
+                  <p className="text-sm text-muted">
+                    {entries.length === 0
+                      ? 'No qualifying members.'
+                      : `No ticket holder matches "${search.trim()}".`}
+                  </p>
                 ) : (
                   <>
                     <Table>
@@ -502,9 +681,18 @@ export default function ExhibitionRafflePage() {
                       <TBody>
                         {pagedEntries.map((e, i) => (
                           <TR key={e.member_id}>
-                            <TD className="pl-0 text-xs text-muted">{ticketOffset + i + 1}</TD>
+                            <TD className="pl-0 text-xs text-muted">
+                              {rankById.get(e.member_id) ?? ticketOffset + i + 1}
+                            </TD>
                             <TD>
-                              <div className="font-medium text-fg">{e.member_name || '—'}</div>
+                              <div className="flex items-center gap-2">
+                                <span className="min-w-0 truncate font-medium text-fg">
+                                  {e.member_name || '—'}
+                                </span>
+                                {wonById.has(String(e.member_id).trim().toUpperCase()) && (
+                                  <Badge tone="success">Won</Badge>
+                                )}
+                              </div>
                               <div className="text-xs text-muted">
                                 {e.member_id}
                                 {e.phone ? ` · ${e.phone}` : ''}
@@ -518,14 +706,14 @@ export default function ExhibitionRafflePage() {
                         ))}
                       </TBody>
                     </Table>
-                    {entries.length > ticketPageSize && (
+                    {matchingEntries.length > ticketPageSize && (
                       <Pagination
                         page={ticketPageSafe}
                         pageCount={ticketPageCount}
                         pageSize={ticketPageSize}
                         pageSizeOptions={[10, 25, 50]}
-                        totalItems={entries.length}
-                        itemLabel="ticket holders"
+                        totalItems={matchingEntries.length}
+                        itemLabel={needle ? 'matches' : 'ticket holders'}
                         onPageChange={setTicketPage}
                         onPageSizeChange={(next) => {
                           setTicketPageSize(next)
@@ -601,6 +789,27 @@ export default function ExhibitionRafflePage() {
                             {d.winner_member_id} · {naira(d.winner_amount)}
                             {d.drawn_by ? ` · by ${d.drawn_by}` : ''}
                           </div>
+                          <button
+                            type="button"
+                            disabled={mailing === d.winner_member_id}
+                            onClick={() =>
+                              emailWinner({
+                                member_id: d.winner_member_id,
+                                amount: d.winner_amount,
+                                orders: d.winner_orders,
+                              })
+                            }
+                            className="mt-1 text-xs font-medium text-brand hover:underline disabled:opacity-50"
+                          >
+                            {mailing === d.winner_member_id ? 'Sending…' : 'Email winner'}
+                          </button>
+                          {mailNote?.memberId === d.winner_member_id && (
+                            <p
+                              className={`mt-1 text-xs ${mailNote.type === 'error' ? 'text-danger-fg' : 'text-success-fg'}`}
+                            >
+                              {mailNote.text}
+                            </p>
+                          )}
                         </TD>
                       </TR>
                     ))}

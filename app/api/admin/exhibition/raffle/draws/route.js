@@ -114,6 +114,29 @@ export async function POST(request) {
     if (cycleError) return NextResponse.json({ ok: false, error: cycleError.message }, { status: 500 })
     if (!cycle) return NextResponse.json({ ok: false, error: 'Season not found' }, { status: 404 })
 
+    // One prize per member. The page already leaves past winners off the wheel,
+    // but a tab left open since before a draw would still carry a winner in its
+    // finalists, so the rule is enforced again where the record is written.
+    const { data: alreadyWon, error: wonError } = await supabase
+      .from('exhibition_raffle_draws')
+      .select('id, drawn_at')
+      .eq('cycle_id', cycleId)
+      .eq('winner_member_id', winnerId)
+      .limit(1)
+    if (wonError && !isMissingTable(wonError)) {
+      return NextResponse.json({ ok: false, error: wonError.message }, { status: 500 })
+    }
+    if ((alreadyWon || []).length) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `${winnerId} has already won this season and cannot be drawn again.`,
+          already_won: true,
+        },
+        { status: 409 }
+      )
+    }
+
     const claims = session.claims || {}
     const drawnBy = String(claims.username || claims.name || claims.sub || claims.member_id || 'admin').slice(0, 120)
 
