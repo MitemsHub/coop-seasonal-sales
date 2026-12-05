@@ -81,6 +81,13 @@ export async function GET(req) {
     if (!memberId) return NextResponse.json({ ok: false, error: 'member_id is required' }, { status: 400 })
 
     const supabase = createClient()
+    // Stage timings, returned as Server-Timing so "why is it not one second"
+    // is answered by the deployed function rather than guessed at.
+    const startedAt = Date.now()
+    const stages = {}
+    const mark = (name) => {
+      stages[name] = Date.now() - startedAt
+    }
     const cycleCols = 'id, name, code, status, starts_at, ends_at, loan_interest_rate_pct'
     const [memberRes, activeRes, latestRes] = await Promise.all([
       supabase
@@ -130,6 +137,7 @@ export async function GET(req) {
     ])
     const vendors = vendorsFull.data || []
     const categories = categoriesRes.data || []
+    mark('shell')
 
     // ── Which pickups can be offered ───────────────────────────────
     // A branch is offered when it is taking orders in this season AND really
@@ -154,6 +162,7 @@ export async function GET(req) {
         })
       ),
     ])
+    mark('branches')
     const branchRows = branchRowsRes.data || []
     const branchById = new Map(branchRows.map((b) => [Number(b.id), b]))
     const openBranchIds = sellableRows.filter((s) => s.count > 0).map((s) => s.id)
@@ -235,7 +244,14 @@ export async function GET(req) {
       return query.range(offset, offset + limit - 1)
     }
 
-    const productsRes = await productsFor(selectedBranchId)
+    // The page and its facets are independent: one round trip each, at the
+    // same time.
+    const [productsRes, facetsRes] = await Promise.all([
+      productsFor(selectedBranchId),
+      selectedBranchId
+        ? supabase.rpc('exhibition_catalog_facets', { p_cycle_id: cycleId, p_branch_id: selectedBranchId })
+        : Promise.resolve({ data: null }),
+    ])
     if (productsRes.error) {
       if (isMissingTable(productsRes.error, 'exhibition')) {
         return NextResponse.json(
@@ -252,10 +268,8 @@ export async function GET(req) {
     const limit = Math.min(PAGE_MAX, Math.max(1, Math.trunc(Number(searchParams.get('limit') || 0)) || PAGE_DEFAULT))
 
     // ── Facets for the filter bar (shelf counts, price bounds, stands) ──
-    const facetsRes = selectedBranchId
-      ? await supabase.rpc('exhibition_catalog_facets', { p_cycle_id: cycleId, p_branch_id: selectedBranchId })
-      : { data: null }
     const facetsRaw = facetsRes?.data || {}
+    mark('page')
 
     // ── Units held by other carts are not for sale ────────────────
     // Only this page's ids now, so the query string stays small (the old
@@ -269,6 +283,7 @@ export async function GET(req) {
           .gt('expires_at', new Date().toISOString())
           .neq('member_id', memberId)
       : { data: [] }
+    mark('holds')
     const heldByOthers = new Map()
     for (const h of holdRows || []) {
       const pid = Number(h.product_id)
@@ -298,7 +313,10 @@ export async function GET(req) {
       }
     })
 
-    return NextResponse.json({
+    const serverTiming = Object.entries(stages)
+      .map(([name, dur]) => `${name};dur=${dur}`)
+      .join(', ')
+    const body = {
       ok: true,
       open: cycleOpen && openBranchIds.length > 0,
       total,
@@ -342,7 +360,8 @@ export async function GET(req) {
         price_max: Number(facetsRaw.price_max || 0),
         vendors: Array.isArray(facetsRaw.vendors) ? facetsRaw.vendors : [],
       },
-    })
+    }
+    return NextResponse.json(body, { headers: { 'Server-Timing': serverTiming } })
   } catch (e) {
     return NextResponse.json({ ok: false, error: e.message || 'Failed to load exhibition' }, { status: 500 })
   }
