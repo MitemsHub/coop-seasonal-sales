@@ -17,7 +17,12 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 const MIGRATION_FILE = 'migrations/add-exhibition-raffle-draws.sql'
-const MAX_FINALISTS = 100
+// The wheel carries every ticket holder in the season, not a shortlist: this
+// season that is ~329 slices. A cap of 100 refused every real draw with
+// "Too many finalists" and the POST was thrown away, so the audit trail stayed
+// empty while the hall was told a winner. The cap now only guards the payload
+// size (a few MB at most), never the size of a genuine wheel.
+const MAX_FINALISTS = 5000
 const MAX_LIMIT = 100
 
 // The table may not exist yet on a deployment that has not run the migration.

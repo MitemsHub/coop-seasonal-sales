@@ -351,6 +351,29 @@ export default function ExhibitionRafflePage() {
       setUnsavedDraw(heldDraw)
       if (heldDraw) {
         setDrawNote('A draw from this tab was never saved. Record it below so it appears in the list.')
+        // A winner the hall has already seen must not depend on someone
+        // noticing this panel: try the save again as soon as the page loads,
+        // with the season and finalists the draw was spun with. A reload used
+        // to leave the row unsaved until the desk clicked, and every reload
+        // before that lost the draw for good.
+        const recovered = await postDraw({
+          cycle_id: heldDraw.cycle_id,
+          min_amount: heldDraw.min_amount,
+          finalists: heldDraw.finalists,
+          winner_member_id: heldDraw.winner_member_id,
+        })
+        if (recovered.ok) {
+          savePendingDraw(null)
+          setUnsavedDraw(null)
+          setDraws((prev) => [recovered.draw, ...prev])
+          setDrawNote('The unsaved draw from this tab has now been recorded.')
+        } else if (recovered.alreadyWon) {
+          savePendingDraw(null)
+          setUnsavedDraw(null)
+          setDrawNote('That draw was already recorded.')
+        } else {
+          setDrawNote(`A draw from this tab is still not saved: ${recovered.error}`)
+        }
       }
       setPool(
         shuffle(
