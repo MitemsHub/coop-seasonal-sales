@@ -17,6 +17,35 @@ export const dynamic = 'force-dynamic'
 const CYCLE_FIELDS = 'id, name, code, status, starts_at, ends_at'
 const PARTICIPATION_FIELDS = 'id, cycle_id, branch_id, status, opens_at, closes_at, note'
 
+// PostgREST stops at its max-rows setting (1,000 on this project), so an
+// unpaged read made every branch report exactly "1000 products / 1000 orders"
+// however much trade the season really held. Count in the database instead:
+// `count: 'exact', head: true` counts the whole filtered set and returns no
+// rows, so it is exact at any size — and one small request per figure beats
+// paging 9,000 products onto the screen.
+async function countBranch(supabase, cycleId, branchId) {
+  const base = (table) =>
+    supabase
+      .from(table)
+      .select('id', { count: 'exact', head: true })
+      .eq('cycle_id', cycleId)
+      .eq('branch_id', branchId)
+  const [vendors, products, orders, openOrders] = await Promise.all([
+    base('exhibition_vendors'),
+    base('exhibition_products').eq('status', 'active'),
+    base('exhibition_orders'),
+    base('exhibition_orders').in('status', ['Pending', 'Approved']),
+  ])
+  const error = vendors.error || products.error || orders.error || openOrders.error
+  if (error) return { error }
+  return {
+    vendors: vendors.count ?? 0,
+    products: products.count ?? 0,
+    orders: orders.count ?? 0,
+    open_orders: openOrders.count ?? 0,
+  }
+}
+
 function isMissingTable(error) {
   const code = String(error?.code || '')
   return code === '42P01' || code === 'PGRST205'
@@ -48,12 +77,9 @@ export async function GET(request) {
     if (!cycle) return NextResponse.json({ ok: true, cycle: null, branches: [], participation_ready: true })
     const cycleId = Number(cycle.id)
 
-    const [branchesRes, participantsRes, vendorsRes, productsRes, ordersRes] = await Promise.all([
+    const [branchesRes, participantsRes] = await Promise.all([
       supabase.from('branches').select('id, code, name').order('name'),
       supabase.from('exhibition_cycle_branches').select(PARTICIPATION_FIELDS).eq('cycle_id', cycleId),
-      supabase.from('exhibition_vendors').select('branch_id').eq('cycle_id', cycleId),
-      supabase.from('exhibition_products').select('branch_id').eq('cycle_id', cycleId).eq('status', 'active'),
-      supabase.from('exhibition_orders').select('branch_id, status').eq('cycle_id', cycleId),
     ])
     if (branchesRes.error) return NextResponse.json({ ok: false, error: branchesRes.error.message }, { status: 500 })
 
@@ -62,22 +88,23 @@ export async function GET(request) {
     const pErr = participantsRes.error
     if (pErr && !isMissingTable(pErr)) return NextResponse.json({ ok: false, error: pErr.message }, { status: 500 })
     const participationReady = !pErr
-
-    const tally = (data, match = () => true) => {
-      const counts = new Map()
-      for (const row of data || []) {
-        if (!match(row)) continue
-        const k = Number(row.branch_id)
-        counts.set(k, (counts.get(k) || 0) + 1)
-      }
-      return counts
-    }
-    const vendors = tally(vendorsRes.data)
-    const products = tally(productsRes.data)
-    const orders = tally(ordersRes.data)
-    const openOrders = tally(ordersRes.data, (o) => o.status === 'Pending' || o.status === 'Approved')
-
     const byBranch = new Map((participantsRes.data || []).map((r) => [Number(r.branch_id), r]))
+
+    // Count only the branches this panel shows. Without the participation
+    // table there is no list to scope to, so the figures stay unknown ('—')
+    // beside the setup banner instead of becoming a made-up zero.
+    const countedIds = [...byBranch.keys()]
+    const counted = await Promise.all(countedIds.map((id) => countBranch(supabase, cycleId, id)))
+    const countError = counted.find((c) => c.error)?.error
+    if (countError) {
+      // A failed count is not a count of zero: say so rather than showing a
+      // number the desk would plan around.
+      return NextResponse.json(
+        { ok: false, error: `Could not count this season's trade: ${countError.message}` },
+        { status: 500 }
+      )
+    }
+    const counts = new Map(countedIds.map((id, i) => [id, counted[i]]))
     const seasonWindow = { opens_at: cycle.starts_at, closes_at: cycle.ends_at }
     const now = Date.now()
 
@@ -97,10 +124,10 @@ export async function GET(request) {
         effective_status: access.effectiveStatus,
         open_for_orders: access.openForOrders,
         reason: access.reason,
-        vendors: vendors.get(id) || 0,
-        products: products.get(id) || 0,
-        orders: orders.get(id) || 0,
-        open_orders: openOrders.get(id) || 0,
+        vendors: counts.get(id)?.vendors ?? null,
+        products: counts.get(id)?.products ?? null,
+        orders: counts.get(id)?.orders ?? null,
+        open_orders: counts.get(id)?.open_orders ?? null,
       }
     })
 

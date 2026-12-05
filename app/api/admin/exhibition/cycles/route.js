@@ -23,6 +23,22 @@ function isMissingTable(error, table) {
 // via PUT so the Exhibition Data page can set them per selected cycle.
 const LOAN_LIMIT_COLS = `exh_loan_eligible_amount_cap_pensioner,exh_loan_eligible_amount_cap_retiree,exh_loan_eligible_amount_cap_active,exh_loan_grace_amount_cap_pensioner,exh_loan_grace_amount_cap_retiree,exh_loan_grace_amount_cap_active,exh_no_space_junior,exh_no_space_senior,exh_no_space_executive,exh_loan_cap_include_interest`
 
+// PostgREST caps one response at 1,000 rows, so unpaged counts stopped at
+// exactly 1000 and the season list under-reported a bigger season. Page
+// through and count the lot.
+const PAGE = 1000
+
+async function selectAll(build) {
+  const rows = []
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await build().range(from, from + PAGE - 1)
+    if (error) return { data: rows, error }
+    const chunk = data || []
+    rows.push(...chunk)
+    if (chunk.length < PAGE) return { data: rows, error: null }
+  }
+}
+
 export async function GET(request) {
   const session = await validateSession(request, 'admin')
   if (!session.valid) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
@@ -45,8 +61,8 @@ export async function GET(request) {
     let counts = new Map()
     if (cycleIds.length) {
       const [v, o] = await Promise.all([
-        supabase.from('exhibition_vendors').select('cycle_id').in('cycle_id', cycleIds),
-        supabase.from('exhibition_orders').select('cycle_id').in('cycle_id', cycleIds),
+        selectAll(() => supabase.from('exhibition_vendors').select('cycle_id').in('cycle_id', cycleIds).order('id')),
+        selectAll(() => supabase.from('exhibition_orders').select('cycle_id').in('cycle_id', cycleIds).order('id')),
       ])
       if (!v.error) {
         for (const row of v.data || []) {

@@ -42,6 +42,15 @@ function fmtDate(value) {
 
 const toDateInput = (value) => (value ? String(value).slice(0, 10) : '')
 
+// Counts come from the database as exact totals (a season can hold 9,000
+// products). They arrive as null when they could not be read — show that as
+// "—" so it is never mistaken for "none".
+const fmtCount = (n) => (Number.isFinite(n) ? n.toLocaleString('en-GB') : '—')
+
+// Unknown counts block removal as well: the server refuses to drop a branch
+// that still holds trade, so don't offer the button on a figure we lack.
+const holdsTrade = (row) => row.orders !== 0 || row.products !== 0
+
 export default function ExhibitionCycleBranches() {
   const [cycles, setCycles] = useState([])
   const [cycleId, setCycleId] = useState('')
@@ -284,11 +293,13 @@ export default function ExhibitionCycleBranches() {
                             <div>{fmtDate(row.opens_at)}</div>
                             <div className="text-xs">→ {fmtDate(row.closes_at)}</div>
                           </TD>
-                          <TD className="text-right tabular-nums">{row.vendors}</TD>
-                          <TD className="text-right tabular-nums">{row.products}</TD>
+                          <TD className="text-right tabular-nums">{fmtCount(row.vendors)}</TD>
+                          <TD className="text-right tabular-nums">{fmtCount(row.products)}</TD>
                           <TD className="text-right tabular-nums">
-                            {row.orders}
-                            {row.open_orders > 0 && <div className="text-xs text-warning-fg">{row.open_orders} open</div>}
+                            {fmtCount(row.orders)}
+                            {row.open_orders > 0 && (
+                              <div className="text-xs text-warning-fg">{fmtCount(row.open_orders)} open</div>
+                            )}
                           </TD>
                           <TD>
                             <div className="flex items-center gap-1">
@@ -308,11 +319,9 @@ export default function ExhibitionCycleBranches() {
                                 variant="ghost"
                                 leftIcon={Trash2}
                                 onClick={() => remove(row)}
-                                disabled={Boolean(busy) || row.orders > 0 || row.products > 0}
+                                disabled={Boolean(busy) || holdsTrade(row)}
                                 title={
-                                  row.orders > 0 || row.products > 0
-                                    ? 'Close the branch instead — it still holds trade'
-                                    : 'Remove from this season'
+                                  holdsTrade(row) ? 'Close the branch instead — it still holds trade' : 'Remove from this season'
                                 }
                               />
                             </div>
@@ -347,14 +356,14 @@ export default function ExhibitionCycleBranches() {
                         <div>
                           <div className="text-subtext">Goods</div>
                           <div className="text-fg">
-                            {row.products} products · {row.vendors} stands
+                            {fmtCount(row.products)} products · {fmtCount(row.vendors)} stands
                           </div>
                         </div>
                         <div>
                           <div className="text-subtext">Orders</div>
                           <div className="text-fg">
-                            {row.orders}
-                            {row.open_orders > 0 ? ` · ${row.open_orders} open` : ''}
+                            {fmtCount(row.orders)}
+                            {row.open_orders > 0 ? ` · ${fmtCount(row.open_orders)} open` : ''}
                           </div>
                         </div>
                       </div>
