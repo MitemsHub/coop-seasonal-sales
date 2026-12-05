@@ -97,6 +97,53 @@ function excludingWinners(list, draws, ...extraIds) {
   return list.filter((e) => !won.has(String(e?.member_id ?? '').trim().toUpperCase()))
 }
 
+// A draw exists only once the server holds the row. The POST is retried because
+// a winner already announced to a hall cannot be reconstructed afterwards, and
+// a 4xx is a refusal rather than a blip, so it is returned immediately.
+async function postDraw(payload) {
+  let lastError = ''
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const res = await fetch('/api/admin/exhibition/raffle/draws', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const json = await res.json().catch(() => null)
+      if (res.ok && json?.ok) return { ok: true, draw: json.draw }
+      if (json?.already_won) return { ok: false, alreadyWon: true, error: json.error }
+      if (res.status < 500) return { ok: false, error: json?.error || 'This draw was not recorded.' }
+      lastError = json?.error || `the server answered ${res.status}`
+    } catch (e) {
+      lastError = e?.message || 'network error'
+    }
+    await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)))
+  }
+  return { ok: false, error: `This draw was not recorded: ${lastError}` }
+}
+
+// The settled wheel is kept in the tab until the server confirms it. A reload,
+// a dropped connection or a closed lid then costs a retry instead of the draw.
+const PENDING_KEY = 'raffle:pending-draw'
+
+function savePendingDraw(draw) {
+  try {
+    if (draw) window.sessionStorage.setItem(PENDING_KEY, JSON.stringify(draw))
+    else window.sessionStorage.removeItem(PENDING_KEY)
+  } catch {
+    // Private mode or a full quota: the in-memory copy still works.
+  }
+}
+
+function readPendingDraw() {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_KEY)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
+
 function lastName(member) {
   const name = String(member?.member_name || '').trim()
   if (!name) return member?.member_id || '—'
@@ -228,6 +275,11 @@ export default function ExhibitionRafflePage() {
   // Audit trail: every completed spin is stored server-side, and the page
   // reloads this season's past draws alongside the entries.
   const [draws, setDraws] = useState([])
+  // A settled draw that the server has not accepted yet, and whether a retry is
+  // in flight. While one is held the wheel is locked: spinning again would throw
+  // away a winner the hall has already seen.
+  const [unsavedDraw, setUnsavedDraw] = useState(null)
+  const [saving, setSaving] = useState(false)
   // Emailing the winner: whose mail is in flight, and what the desk was told.
   const [mailing, setMailing] = useState('')
   const [mailNote, setMailNote] = useState(null)
@@ -293,7 +345,22 @@ export default function ExhibitionRafflePage() {
         // rather than quietly letting a past winner back onto the wheel.
         setDrawNote('Past winners could not be checked — the wheel may include someone who has already won.')
       }
-      setPool(shuffle(excludingWinners(json.entries || [], drawJson?.ok ? drawJson.draws : [])))
+      // A draw that never reached the server is still held in this tab.
+      const pending = readPendingDraw()
+      const heldDraw = pending && Number(pending.cycle_id) === Number(json.cycle?.id) ? pending : null
+      setUnsavedDraw(heldDraw)
+      if (heldDraw) {
+        setDrawNote('A draw from this tab was never saved. Record it below so it appears in the list.')
+      }
+      setPool(
+        shuffle(
+          excludingWinners(
+            json.entries || [],
+            drawJson?.ok ? drawJson.draws : [],
+            heldDraw?.winner_member_id
+          )
+        )
+      )
       setWheelUsed(false)
       setWinner(null)
     } catch (e) {
@@ -315,30 +382,64 @@ export default function ExhibitionRafflePage() {
   const recordDraw = useCallback(
     async (winnerEntry, finalists) => {
       if (!cycle?.id || !winnerEntry) return
-      try {
-        const res = await fetch('/api/admin/exhibition/raffle/draws', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            cycle_id: cycle.id,
-            min_amount: loadedMin,
-            finalists: finalists || pool,
-            winner_member_id: winnerEntry.member_id,
-          }),
-        })
-        const json = await res.json().catch(() => null)
-        if (!res.ok || !json?.ok) {
-          setDrawNote(json?.error || 'This draw was not recorded.')
-          return
-        }
-        setDrawNote('')
-        setDraws((prev) => [json.draw, ...prev])
-      } catch (e) {
-        setDrawNote(`This draw was not recorded: ${e?.message || 'network error'}`)
+      const payload = {
+        cycle_id: cycle.id,
+        min_amount: loadedMin,
+        finalists: finalists || pool,
+        winner_member_id: winnerEntry.member_id,
       }
+      const held = { ...payload, winner: winnerEntry, spun_at: new Date().toISOString() }
+      savePendingDraw(held)
+      setSaving(true)
+      setUnsavedDraw(null)
+      const result = await postDraw(payload)
+      setSaving(false)
+      if (!result.ok) {
+        setUnsavedDraw(held)
+        setDrawNote(result.error)
+        return
+      }
+      savePendingDraw(null)
+      setDrawNote('')
+      setDraws((prev) => [result.draw, ...prev])
     },
     [cycle?.id, loadedMin, pool]
   )
+
+  // Write a held draw again, using the season and amount it was spun with
+  // rather than whatever the page is set to now.
+  const retryUnsavedDraw = useCallback(async () => {
+    if (!unsavedDraw) return
+    setSaving(true)
+    const result = await postDraw({
+      cycle_id: unsavedDraw.cycle_id,
+      min_amount: unsavedDraw.min_amount,
+      finalists: unsavedDraw.finalists,
+      winner_member_id: unsavedDraw.winner_member_id,
+    })
+    setSaving(false)
+    if (result.alreadyWon) {
+      savePendingDraw(null)
+      setUnsavedDraw(null)
+      setDrawNote('That draw was already saved — reloading the list.')
+      load()
+      return
+    }
+    if (!result.ok) {
+      setDrawNote(result.error)
+      return
+    }
+    savePendingDraw(null)
+    setUnsavedDraw(null)
+    setDrawNote('')
+    setDraws((prev) => [result.draw, ...prev])
+  }, [unsavedDraw, load])
+
+  const discardUnsavedDraw = useCallback(() => {
+    savePendingDraw(null)
+    setUnsavedDraw(null)
+    setDrawNote('')
+  }, [])
 
   // Email the winner on screen, or one from a recorded draw. The address never
   // passes through the page: the server reads it from the member's record and
@@ -372,7 +473,7 @@ export default function ExhibitionRafflePage() {
   )
 
   const spin = () => {
-    if (spinning) return
+    if (spinning || unsavedDraw) return
     // A wheel that has already produced a winner is refreshed here, at the
     // start of the next spin, rather than the moment the draw was recorded:
     // the winner stays next to the slice that won it until the desk turns the
@@ -382,7 +483,7 @@ export default function ExhibitionRafflePage() {
     // come back yet, so a member can never be handed a second prize by a wheel
     // that was built before the audit row landed.
     const next = wheelUsed
-      ? shuffle(excludingWinners(entries, draws, winner?.member_id))
+      ? shuffle(excludingWinners(entries, draws, winner?.member_id, unsavedDraw?.winner_member_id))
       : pool
     if (!next.length) return
     if (wheelUsed) {
@@ -412,7 +513,7 @@ export default function ExhibitionRafflePage() {
   const qualifyingLabel = cycle?.name || cycle?.code || 'this season'
   // Who is still in the running. `entries` stays whole so the desk can see and
   // email a past winner; only the wheel is drawn from those who have not won.
-  const wonById = winnerIds(draws)
+  const wonById = winnerIds(draws, unsavedDraw?.winner_member_id)
   const eligibleEntries = entries.filter(
     (e) => !wonById.has(String(e.member_id ?? '').trim().toUpperCase())
   )
@@ -747,6 +848,30 @@ export default function ExhibitionRafflePage() {
               {drawNote && (
                 <div className="rounded-lg border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning-fg">
                   {drawNote}
+                </div>
+              )}
+
+              {unsavedDraw && (
+                <div className="mt-2 rounded-lg border border-danger-border bg-danger-bg px-3 py-2 text-xs text-danger-fg">
+                  <p>
+                    The last spin — winner{' '}
+                    <strong>{unsavedDraw.winner?.member_name || unsavedDraw.winner_member_id}</strong>{' '}
+                    — has not been saved, so it is missing from the list below and the wheel is
+                    locked until it is.
+                  </p>
+                  <div className="mt-2 flex items-center gap-2">
+                    <Button size="sm" variant="secondary" loading={saving} onClick={retryUnsavedDraw}>
+                      Record this draw
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={discardUnsavedDraw}
+                      disabled={saving}
+                      className="text-xs underline disabled:opacity-50"
+                    >
+                      Discard it
+                    </button>
+                  </div>
                 </div>
               )}
 
