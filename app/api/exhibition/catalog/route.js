@@ -117,8 +117,8 @@ export async function GET(req) {
     const vendorsQuery = (cols) =>
       supabase.from('exhibition_vendors').select(cols).eq('cycle_id', cycleId).eq('status', 'active').order('name')
     const [vendorsFull, categoriesRes, branchAccess] = await Promise.all([
-      vendorsQuery(`${VENDOR_COLS}, about, category`).then((r) =>
-        r.error ? vendorsQuery(VENDOR_COLS) : r
+      vendorsQuery(`${VENDOR_COLS}, about, category, branch_id`).then((r) =>
+        r.error ? vendorsQuery(`${VENDOR_COLS}, branch_id`) : r
       ),
       supabase
         .from('exhibition_categories')
