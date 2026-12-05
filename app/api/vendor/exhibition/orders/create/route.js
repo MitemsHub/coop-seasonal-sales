@@ -17,6 +17,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
 import { logExhibitionAudit } from '@/lib/exhibitionAudit'
 import { hasOutstandingLoan } from '@/lib/memberLoanEligibility'
+import { loadBranchAccess } from '@/lib/exhibitionBranchAccess'
 import { getVendorContext } from '../../../_session'
 
 export const runtime = 'nodejs'
@@ -113,12 +114,19 @@ export async function POST(req) {
     if (cycle.status !== 'active') {
       return NextResponse.json({ ok: false, error: 'This exhibition season is not open.' }, { status: 409 })
     }
-    const now = Date.now()
-    if (cycle.starts_at && new Date(cycle.starts_at).getTime() > now) {
-      return NextResponse.json({ ok: false, error: 'This exhibition has not opened yet.' }, { status: 409 })
-    }
-    if (cycle.ends_at && new Date(cycle.ends_at).getTime() <= now) {
-      return NextResponse.json({ ok: false, error: 'This exhibition has closed.' }, { status: 409 })
+    // Winding down stops new invoices at the stand too. The branch's own
+    // window governs (a branch with no row falls back to the season dates).
+    // Invoices already raised stay Pending and are approved/delivered by the
+    // desk as usual.
+    const branchAccess = await loadBranchAccess(supabase, cycle)
+    if (!branchAccess(vendor.branch_id).openForOrders) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'Your branch has stopped taking new exhibition orders. Existing invoices can still be approved and delivered — see the desk.',
+        },
+        { status: 409 }
+      )
     }
 
     const { data: member, error: mErr } = await supabase

@@ -7,6 +7,7 @@
 // Returns [{ code, name }].
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
+import { loadBranchAccess } from '@/lib/exhibitionBranchAccess'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -36,13 +37,10 @@ export async function GET() {
       return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
     }
 
-    // Auto-close: a cycle whose window has passed is not live.
-    const now = Date.now()
-    const cycle = (cycles || []).find((c) => {
-      if (c.starts_at && new Date(c.starts_at).getTime() > now) return false
-      if (c.ends_at && new Date(c.ends_at).getTime() <= now) return false
-      return true
-    })
+    // The season is open by status; each branch's own window decides whether
+    // that location is currently selling. A branch with no participation row
+    // keeps the old behaviour by falling back to the season's dates.
+    const cycle = (cycles || [])[0] || null
     if (!cycle) return NextResponse.json({ ok: true, branches: [] })
 
     // A branch takes part when it has at least one active product this season.
@@ -53,7 +51,13 @@ export async function GET() {
       .eq('status', 'active')
     if (pErr) return NextResponse.json({ ok: false, error: pErr.message }, { status: 500 })
 
-    const branchIds = [...new Set((products || []).map((p) => Number(p.branch_id)).filter((n) => Number.isFinite(n) && n > 0))]
+    // A branch only counts while it is taking orders in this season: a
+    // location that is planned, winding down or closed is not a delivery
+    // option even though its goods are still on file.
+    const branchAccess = await loadBranchAccess(supabase, cycle)
+    const branchIds = [...new Set((products || []).map((p) => Number(p.branch_id)).filter((n) => Number.isFinite(n) && n > 0))].filter(
+      (bid) => branchAccess(bid).openForOrders
+    )
     if (!branchIds.length) return NextResponse.json({ ok: true, branches: [] })
 
     const { data: branches, error: bErr } = await supabase

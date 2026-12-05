@@ -16,6 +16,7 @@ import Label from '../../../components/ui/Label'
 import Select from '../../../components/ui/Select'
 import DraggableModal from '../../../components/DraggableModal'
 import Skeleton from '../../../components/ui/Skeleton'
+import ExhibitionCycleBranches from '../../../components/ExhibitionCycleBranches'
 
 const STATUS_STYLES = {
   active: 'success',
@@ -329,6 +330,11 @@ export function ExhibitionCyclesContent() {
             </>
           )}
         </Card>
+
+        {/* Per-branch participation for the selected season. */}
+        <div className="mt-6">
+          <ExhibitionCycleBranches />
+        </div>
 
         <DraggableModal
           open={!!modal}

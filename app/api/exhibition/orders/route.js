@@ -21,6 +21,7 @@ import { csrfGuard } from '@/lib/csrf'
 import { validateMemberId, validateNumber, validatePaymentOption, validateSession } from '@/lib/validation'
 import { notifyOrderPending } from '@/lib/exhibitionOrderNotify'
 import { notifySoldOutForOrder } from '@/lib/stockOutAlerts'
+import { loadBranchAccess } from '@/lib/exhibitionBranchAccess'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -239,16 +240,23 @@ export async function POST(req) {
     }
     if (!cycle) return NextResponse.json({ ok: false, error: 'The Coop Exhibition is closed right now.' }, { status: 400 })
 
-    // Reject orders outside the cycle date window (auto-close).
-    const cycleNow = Date.now()
-    if (cycle.starts_at && new Date(cycle.starts_at).getTime() > cycleNow) {
-      return NextResponse.json({ ok: false, error: 'Exhibition has not started yet. Orders open on ' + new Date(cycle.starts_at).toLocaleDateString() }, { status: 400 })
-    }
-    if (cycle.ends_at && new Date(cycle.ends_at).getTime() <= cycleNow) {
-      return NextResponse.json({ ok: false, error: 'This exhibition cycle has ended. Please shop from another open exhibition.' }, { status: 400 })
-    }
-
+    // Dates are per branch now: the branch participation check below applies
+    // its own window (or, for a branch with no row, this season's window).
     const cycleId = Number(cycle.id)
+
+    // A branch that is planned, winding down or closed takes no NEW orders.
+    // Its pending orders are still approved, delivered and cancelled by the
+    // desk — those paths are gated on the cycle, not on this row.
+    const branchAccess = await loadBranchAccess(supabase, cycle)
+    if (!branchAccess(deliveryBranch.id).openForOrders) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `${deliveryBranch.name || 'This branch'} is not taking new exhibition orders right now. Choose another location.`,
+        },
+        { status: 400 }
+      )
+    }
 
     // Delivery is only offered where the open season actually has goods.
     const { count: delivProducts } = await supabase

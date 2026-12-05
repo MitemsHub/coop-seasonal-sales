@@ -19,6 +19,7 @@ import { resolveMemberScope } from '@/lib/memberScope'
 import { cleanProductImages } from '@/lib/exhibitionProductImages'
 import { vendorShelfLabels } from '@/lib/exhibitionShelf'
 import { vendorAbout, vendorDeclared } from '@/lib/exhibitionVendorCategories'
+import { loadBranchAccess } from '@/lib/exhibitionBranchAccess'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -171,19 +172,16 @@ export async function GET(req) {
       .order('created_at', { ascending: false })
       .maybeSingle()
 
-    const now = Date.now()
-    const live = (activeRows || []).find((c) => {
-      if (c.starts_at && new Date(c.starts_at).getTime() > now) return false
-      if (c.ends_at && new Date(c.ends_at).getTime() <= now) return false
-      return true
-    })
-
-    const cycle = live || latest
+    // The season is open by STATUS; the dates belong to each branch's window.
+    // A cycle whose global window has passed can still serve a branch that is
+    // scheduled later (Lagos after Abuja) — branch participation decides.
+    const activeCycle = (activeRows || [])[0] || null
+    const cycle = activeCycle || latest
     if (!cycle) {
       return NextResponse.json({ ok: true, open: false, branch: '', availableBranches: [] })
     }
 
-    const cycleOpen = !!live
+    const cycleOpen = !!activeCycle
     const cycleId = Number(cycle.id)
 
     const { vendorsRes, categoriesRes, productsRes } = await loadCatalogCore(supabase, cycleId)
@@ -204,22 +202,32 @@ export async function GET(req) {
       ? await supabase.from('branches').select('id, code, name').in('id', branchIdsInCycle)
       : { data: [] }
     const branchById = new Map((branchRows || []).map((b) => [Number(b.id), b]))
-    const availableBranches = branchIdsInCycle
+
+    // A branch also has to be participating and selling in this season. A
+    // finished location keeps its goods and history, but must not appear in
+    // the member's pickup list while it winds down or is closed.
+    const branchAccess = await loadBranchAccess(supabase, cycle)
+    const openBranchIds = branchIdsInCycle.filter((bid) => branchAccess(bid).openForOrders)
+    const availableBranches = openBranchIds
       .map((bid) => branchById.get(bid))
       .filter(Boolean)
       .map((b) => ({ code: b.code, name: b.name || b.code, cycleName: cycle.name || '' }))
 
-    // A branch is only offered when it actually has approved goods. A member
-    // whose own branch (or a stale saved pickup location) sells nothing here
-    // must still see the stands that do, instead of an empty catalogue.
+    // A branch is only offered when it actually has approved goods and is
+    // still taking orders. A member whose own branch (or a stale saved pickup
+    // location) has closed must still see the stands that are open, instead
+    // of an empty catalogue.
     const requestedBranch = branchCodeFilter
-      ? (branchRows || []).find((b) => String(b.code || '').toUpperCase() === branchCodeFilter)
+      ? (branchRows || []).find(
+          (b) =>
+            String(b.code || '').toUpperCase() === branchCodeFilter && openBranchIds.includes(Number(b.id))
+        )
       : null
     const memberBranchId = Number(member.branch_id) || 0
     const selectedBranchId =
       Number(requestedBranch?.id) ||
-      (branchIdsInCycle.includes(memberBranchId) ? memberBranchId : 0) ||
-      branchIdsInCycle[0] ||
+      (openBranchIds.includes(memberBranchId) ? memberBranchId : 0) ||
+      openBranchIds[0] ||
       0
     const selectedBranch = branchById.get(selectedBranchId) || null
     const products = allProducts.filter((p) => Number(p.branch_id) === selectedBranchId)
@@ -278,7 +286,7 @@ export async function GET(req) {
 
     return NextResponse.json({
       ok: true,
-      open: cycleOpen,
+      open: cycleOpen && openBranchIds.length > 0,
       total,
       branch: selectedBranch?.name || '',
       cycle: {

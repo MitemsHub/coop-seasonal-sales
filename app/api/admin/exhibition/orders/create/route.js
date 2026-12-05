@@ -11,6 +11,7 @@ import { createClient } from '@/lib/supabaseServer'
 import { logExhibitionAudit } from '@/lib/exhibitionAudit'
 import { validateSession } from '@/lib/validation'
 import { hasOutstandingLoan } from '@/lib/memberLoanEligibility'
+import { loadBranchAccess } from '@/lib/exhibitionBranchAccess'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -111,12 +112,20 @@ export async function POST(req) {
     if (cycle.status !== 'active') {
       return NextResponse.json({ ok: false, error: 'This exhibition season is not open.' }, { status: 409 })
     }
-    const now = Date.now()
-    if (cycle.starts_at && new Date(cycle.starts_at).getTime() > now) {
-      return NextResponse.json({ ok: false, error: 'This exhibition has not opened yet.' }, { status: 409 })
-    }
-    if (cycle.ends_at && new Date(cycle.ends_at).getTime() <= now) {
-      return NextResponse.json({ ok: false, error: 'This exhibition has closed.' }, { status: 409 })
+    // A branch that is planned, outside its window, winding down or closed
+    // raises no new invoices either: the counter stops with the storefront.
+    // Pending invoices are still approved, delivered and cancelled normally.
+    // The branch window governs here; a branch with no row falls back to the
+    // season's own dates.
+    const branchAccess = await loadBranchAccess(supabase, cycle)
+    if (!branchAccess(vendor.branch_id).openForOrders) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `${vendor.name || 'This stand'}'s branch is not taking new exhibition orders right now. Wind-down stops new invoices; existing orders can still be approved and delivered.`,
+        },
+        { status: 409 }
+      )
     }
 
     const { data: member, error: mErr } = await supabase
