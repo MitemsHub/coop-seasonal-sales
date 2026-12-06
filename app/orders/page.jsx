@@ -32,6 +32,16 @@ import EmptyState from '../components/ui/EmptyState'
 import Select from '../components/ui/Select'
 import Spinner from '../components/ui/Spinner'
 
+// A 429 or an HTML error page has no JSON body, so `res.json()` used to throw
+// and the member saw "Unexpected token 'T', \"Too Many A\"...". Always hand
+// back an object with a sentence they can act on.
+async function readJson(res) {
+  const json = await res.json().catch(() => null)
+  if (json) return json
+  if (res.status === 429) return { ok: false, error: 'The Coop is busy right now. Please try again in a moment.' }
+  return { ok: false, error: 'Could not reach the Coop. Please check your connection and try again.' }
+}
+
 // Map order status -> Sakani badge tone
 const STATUS_TONES = {
   Pending: 'warning',
@@ -157,11 +167,11 @@ function OrdersPageContent() {
         setShoppingStatusLoading(true)
         setShoppingStatusError('')
         const res = await fetch('/api/system/shopping', { cache: 'no-store' })
-        const json = await res.json()
+        const json = await readJson(res)
         if (!res.ok || !json.ok) throw new Error(json.error || 'Failed to load shopping status')
         if (!cancelled) setShoppingOpen(!!json.open)
       } catch (e) {
-        if (!cancelled) setShoppingStatusError(`Error: ${e.message}`)
+        if (!cancelled) setShoppingStatusError(e.message || 'Could not load the shop status.')
         if (!cancelled) setShoppingOpen(false)
       } finally {
         if (!cancelled) setShoppingStatusLoading(false)
@@ -181,9 +191,9 @@ function OrdersPageContent() {
           'Cache-Control': 'no-cache'
         }
       })
-      const data = await res.json()
-      
-      if (data.ok) {
+      const data = await readJson(res)
+
+      if (res.ok && data.ok) {
         setOrders(data.orders || [])
       } else {
         setMessage({ type: 'error', text: data.error || 'Failed to load orders' })
@@ -223,7 +233,7 @@ function OrdersPageContent() {
   const loadExhibitionOrders = async () => {
     try {
       const res = await fetch(`/api/exhibition/orders?member_id=${encodeURIComponent(memberId)}`, { cache: 'no-store' })
-      const data = await res.json().catch(() => ({}))
+      const data = await readJson(res)
       if (data.ok) {
         setExhibitionOrders(
           (data.orders || []).map((order) => ({

@@ -35,13 +35,27 @@ async function introspectSession() {
   // load of a protected page paid up to four round trips before the portal
   // could render anything; in parallel it costs one. Priority is preserved by
   // taking the first hit in declaration order (admin → rep → vendor → member).
+  const probe = async (endpoint) => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await fetch(endpoint, { cache: 'no-store', credentials: 'include' })
+      if (res.ok) {
+        const json = await res.json().catch(() => null)
+        return json?.ok ? json : null
+      }
+      // 401/403 means that role really is not signed in. A 429 or a server
+      // hiccup says nothing about the session, so retry once instead of
+      // reporting the user as signed out — that is how a rate-limited admin
+      // screen went blank mid-session.
+      if (res.status !== 429 && res.status < 500) return null
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 1200))
+    }
+    return null
+  }
+
   const probes = Object.entries(SESSION_ENDPOINTS).map(async ([role, endpoint]) => {
     try {
-      const res = await fetch(endpoint, { cache: 'no-store', credentials: 'include' })
-      if (!res.ok) return null
-      const json = await res.json().catch(() => null)
-      if (!json?.ok) return null
-      return { role, json }
+      const json = await probe(endpoint)
+      return json ? { role, json } : null
     } catch {
       // A failed probe just means that role is not signed in.
       return null

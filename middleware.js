@@ -213,7 +213,10 @@ export async function middleware(request) {
   // widened matcher does not newly throttle landing-page traffic; internal
   // probes (isProbe) are already counted via their originating request.
   if (isProd && !isProbe && isLegacyRateLimitedPath(pathname)) {
-    const globalRateLimit = checkRateLimit(`global:${clientIP}`, 100, 60000) // 100 requests per minute
+    // Budget is per page load, not per click: one signed-in screen fires about a
+    // dozen API calls (session probes, module flags, notifications). At 100/min
+    // four page views emptied the window and the next page got a 429.
+    const globalRateLimit = checkRateLimit(`global:${clientIP}`, 400, 60000) // 400 requests per minute
     if (!globalRateLimit) {
       console.warn(`Global rate limit exceeded for IP: ${clientIP}`);
       return new NextResponse('Too Many Requests', { 
@@ -231,7 +234,10 @@ export async function middleware(request) {
   if (pathname.startsWith('/api/')) {
     // More strict rate limiting for API routes
     if (isProd) {
-      const apiRateLimit = checkRateLimit(`api:${clientIP}`, 50, 60000) // 50 API requests per minute
+      // See the global budget above — a single screen uses ~12 of these. Login
+      // and PIN routes keep their own per-account limits, so this stays a coarse
+      // flood guard rather than the thing that stops normal browsing.
+      const apiRateLimit = checkRateLimit(`api:${clientIP}`, 200, 60000) // 200 API requests per minute
       if (!apiRateLimit) {
         console.warn(`API rate limit exceeded for IP: ${clientIP}`);
         return new NextResponse('Too Many API Requests', { 
@@ -321,7 +327,10 @@ export async function middleware(request) {
     if (pathname.startsWith('/api/admin/')) {
       // Reasonable rate limiting for admin APIs
       if (isProd) {
-        const adminRateLimit = checkRateLimit(`admin:${clientIP}`, 60, 60000) // 60 admin requests per minute
+        // The admin console reloads its session probes and module flags on every
+        // page, so 60/min meant roughly four page views before a 429 — which the
+        // auth gate then read as "signed out".
+        const adminRateLimit = checkRateLimit(`admin:${clientIP}`, 240, 60000) // 240 admin requests per minute
         if (!adminRateLimit) {
           console.warn(`Admin API rate limit exceeded for IP: ${clientIP}`);
           return new NextResponse('Too Many Admin Requests', { 
@@ -351,7 +360,7 @@ export async function middleware(request) {
     // Vendor API protection
     if (pathname.startsWith('/api/vendor/')) {
       if (isProd) {
-        const vendorRateLimit = checkRateLimit(`vendor:${clientIP}`, 40, 60000) // 40 vendor requests per minute
+        const vendorRateLimit = checkRateLimit(`vendor:${clientIP}`, 200, 60000) // 200 vendor requests per minute
         if (!vendorRateLimit) {
           console.warn(`Vendor API rate limit exceeded for IP: ${clientIP}`);
           return new NextResponse('Too Many Vendor Requests', {
@@ -388,7 +397,7 @@ export async function middleware(request) {
     // Rep API protection
     if (pathname.startsWith('/api/rep/')) {
       if (isProd) {
-        const repRateLimit = checkRateLimit(`rep:${clientIP}`, 30, 60000) // 30 rep requests per minute
+        const repRateLimit = checkRateLimit(`rep:${clientIP}`, 150, 60000) // 150 rep requests per minute
         if (!repRateLimit) {
           console.warn(`Rep API rate limit exceeded for IP: ${clientIP}`);
           return new NextResponse('Too Many Rep Requests', { 
