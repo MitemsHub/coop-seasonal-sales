@@ -81,7 +81,38 @@ function VendorHubContent() {
     setFollowBusy(false)
   }
 
-  const vendor = useMemo(() => catalog?.vendors?.find((v) => v.id === vendorId) || null, [catalog, vendorId])
+  // The catalogue list now carries only what the grid and the featured rail
+  // draw, so this page reads the stand's full record (about, opening hours,
+  // pickup instructions, phone, WhatsApp, minimum order) when it opens — the
+  // same shape as product-detail. The list entry paints the header at once and
+  // the detail fills the rest in.
+  const [detail, setDetail] = useState(null)
+  const [detailDone, setDetailDone] = useState(false)
+  useEffect(() => {
+    if (!(vendorId > 0)) return undefined
+    let cancelled = false
+    setDetail(null)
+    setDetailDone(false)
+    fetch(`/api/exhibition/stand-detail?id=${vendorId}`)
+      .then((r) => r.json())
+      .then((json) => {
+        if (cancelled) return
+        if (json?.ok) setDetail(json.stand)
+        setDetailDone(true)
+      })
+      .catch(() => {
+        if (!cancelled) setDetailDone(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [vendorId])
+
+  const vendor = useMemo(() => {
+    const listed = catalog?.vendors?.find((v) => v.id === vendorId) || null
+    if (!listed) return detail
+    return { ...listed, ...(detail || {}) }
+  }, [catalog, detail, vendorId])
   const products = standProducts
 
   if (!loading && catalog && !catalog.open) {
@@ -137,7 +168,15 @@ function VendorHubContent() {
               ))}
             </div>
           ) : !vendor ? (
-            <EmptyState icon={Store} title="Vendor not found" description="This stand isn't part of your branch's exhibition." />
+            detailDone ? (
+              <EmptyState icon={Store} title="Vendor not found" description="This stand isn't part of your branch's exhibition." />
+            ) : (
+              <div className="shelf-grid grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-6 2xl:grid-cols-7">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <Skeleton key={i} className="h-44 rounded-xl" />
+                ))}
+              </div>
+            )
           ) : (
             <>
               {/* Vendor header */}

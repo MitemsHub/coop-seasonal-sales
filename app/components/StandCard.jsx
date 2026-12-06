@@ -38,7 +38,9 @@ export default function StandCard({
   // pass labels already ordered by how many land on each; others fall back to
   // the stand's declaration.
   const labels = (shelfLabels?.length ? shelfLabels : vendorShelfLabels(v)).slice(0, 3)
-  const about = vendorAboutLine(v)
+  // The catalogue sends a one-line pitch for the card; the full about belongs
+  // to the stand's own page and is read there.
+  const about = String(v.about_line || '').trim() || vendorAboutLine(v)
   const hue = hueOf(v.name)
   const thumbs = products.filter((p) => p.image_url || p.images?.length).slice(0, THUMBS)
 

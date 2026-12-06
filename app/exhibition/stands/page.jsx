@@ -63,16 +63,6 @@ function AllStandsContent() {
     )
   }, [sellableStands, query])
 
-  // The shelves each stand declared, so a name like "OG WINNERS" still tells a
-  // member what the stand sells.
-  const shelfLabelsByVendor = useMemo(() => {
-    const map = {}
-    for (const v of vendors) {
-      if (Array.isArray(v.category_labels) && v.category_labels.length) map[v.id] = v.category_labels
-    }
-    return map
-  }, [vendors])
-
   if (!loading && catalog && !catalog.open) {
     return (
       <ProtectedRoute allowedRoles={['member']}>
@@ -190,7 +180,6 @@ function AllStandsContent() {
                   index={i}
                   count={vendorCounts[v.id] || 0}
                   products={productsByVendor[v.id] || []}
-                  shelfLabels={shelfLabelsByVendor[v.id]}
                 />
               ))}
             </div>

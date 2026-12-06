@@ -64,14 +64,6 @@ function ExhibitionShopContent() {
     return map
   }, [facets])
 
-  const shelfLabelsByVendor = useMemo(() => {
-    const map = {}
-    for (const v of catalog?.vendors || []) {
-      if (Array.isArray(v.category_labels) && v.category_labels.length) map[v.id] = v.category_labels
-    }
-    return map
-  }, [catalog])
-
   const productsByVendor = useMemo(() => {
     const map = {}
     for (const p of products) {
@@ -248,7 +240,6 @@ function ExhibitionShopContent() {
                     vendors={stands}
                     vendorCounts={vendorCounts}
                     productsByVendor={productsByVendor}
-                    shelfLabelsByVendor={shelfLabelsByVendor}
                   />
                 )}
               </div>

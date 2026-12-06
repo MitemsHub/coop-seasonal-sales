@@ -30,13 +30,13 @@
 // on the product by lib/exhibitionShelfKeys.js and filtered here as a column.
 // Whether a branch is selling stays in lib/exhibitionBranchAccess.js, applied
 // to the participation row the shell returns.
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
 import { resolveMemberScope } from '@/lib/memberScope'
-import { vendorShelfLabels } from '@/lib/exhibitionShelf'
 import { vendorAbout, vendorDeclared } from '@/lib/exhibitionVendorCategories'
 import { describeBranchParticipation } from '@/lib/exhibitionBranchAccess'
 import { getShopShell, getShopFacets } from '@/lib/exhibitionShopCache'
+import { repairUnshelvedVendors } from '@/lib/exhibitionShelfRepair'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -70,6 +70,29 @@ function cleanSearch(value) {
     .replace(/[%,()*\\]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+// A stand's one-line pitch, for the rail card. The full about, the pickup
+// instructions and the opening hours belong to the stand's own page and are
+// read there (GET /api/exhibition/stand-detail), so they are not repeated in
+// this list 117 times on every page.
+function aboutLine(v) {
+  const line = String(v.about || '').trim() || vendorAbout(v.name)
+  return line.length > 110 ? `${line.slice(0, 109).trimEnd()}…` : line
+}
+
+// One stand as the grid and the featured rail draw it.
+function vendorForList(v) {
+  return {
+    id: Number(v.id),
+    name: v.name || '',
+    category: v.category || vendorDeclared(v.name),
+    hall: v.hall || '',
+    address: v.address || '',
+    stand_number: v.stand_number || '',
+    banner_url: v.banner_url || '',
+    about_line: aboutLine(v),
+  }
 }
 
 function orderFor(sort) {
@@ -247,6 +270,30 @@ export async function GET(req) {
     const rows = productsRes.data || []
     const total = Number(productsRes.count || 0)
     const facetsRaw = (facetsRes.ok && facetsRes.facets) || {}
+
+    // Stands with a product at this pickup location. The rail already hides the
+    // rest (their count is 0), so they need not be on the wire; when the facet
+    // read fails, every stand is kept rather than an empty rail.
+    const sellingVendorIds = new Set(
+      (Array.isArray(facetsRaw.vendors) ? facetsRaw.vendors : [])
+        .map((v) => Number(v.id))
+        .filter((id) => id > 0)
+    )
+
+    // A product that reached the table without going through the product,
+    // import or approval route (a direct insert, a script) has no shelf and so
+    // no pill. The facet read reports those stands; repair them once this
+    // response is out, so the next visit has them placed and the shelf counts
+    // add up again — no operator step.
+    if (Number(facetsRaw.unshelved || 0) > 0) {
+      const unshelvedVendors = Array.isArray(facetsRaw.unshelved_vendors) ? facetsRaw.unshelved_vendors : []
+      try {
+        after(() => repairUnshelvedVendors(unshelvedVendors))
+      } catch {
+        // `after` needs a request scope; outside one the shelf is repaired by
+        // the next request that has it.
+      }
+    }
     const now = Date.now()
 
     const products = rows.map((p) => {
@@ -304,23 +351,19 @@ export async function GET(req) {
           starts_at: cycle.starts_at || null,
           ends_at: cycle.ends_at || null,
         },
-        vendors: vendors.map((v) => ({
-          id: Number(v.id),
-          name: v.name || '',
-          code: v.code || '',
-          phone: v.phone || '',
-          address: v.address || '',
-          banner_url: v.banner_url || '',
-          stand_number: v.stand_number || '',
-          hall: v.hall || '',
-          opening_hours: v.opening_hours || '',
-          whatsapp: v.whatsapp || '',
-          min_order: Number(v.min_order || 0),
-          pickup_instructions: v.pickup_instructions || '',
-          about: v.about || vendorAbout(v.name),
-          category: v.category || vendorDeclared(v.name),
-          category_labels: vendorShelfLabels(v),
-        })),
+        // Only what the grid and the rail draw. The full stand record (about,
+        // hours, pickup instructions, phone, WhatsApp, minimum order) is read
+        // by the stand page when it opens, like product-detail, instead of
+        // riding on all the stands in every catalogue page (~47KB of the
+        // ~61KB response). The shelf labels are derived from `category` by the
+        // same lib/exhibitionShelf function on both sides, so they are not
+        // repeated here either. A page after the first carries no stands at
+        // all: the hook keeps the ones it already has, and infinite scroll
+        // should not re-download the rail on every page.
+        vendors:
+          offset > 0
+            ? []
+            : (sellingVendorIds.size ? vendors.filter((v) => sellingVendorIds.has(Number(v.id))) : vendors).map(vendorForList),
         categories: categories.map((c) => ({ id: Number(c.id), name: c.name || '' })),
         products,
         availableBranches,
