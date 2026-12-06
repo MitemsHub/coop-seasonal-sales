@@ -20,17 +20,28 @@ export default function useExhibitionShop({ pageSize = 24, initialVendorId = nul
   const memberId = String(user?.id || '').trim().toUpperCase()
 
   // ── Delivery location ────────────────────────────────────────────
-  const [branchCode, setBranchCode] = useState(() => {
+  // The saved location can only be read once the member is known — the key is
+  // per member, and the session resolves after the first render. Reading it
+  // here rather than in the state's initialiser is what lets the first
+  // catalogue and rail requests go out together, with the right location.
+  const [pickedBranch, setPickedBranch] = useState('')
+  const savedBranch = useMemo(() => {
+    if (!memberId) return ''
     try {
       return localStorage.getItem(`${STORAGE_KEY}_${memberId}`) || ''
     } catch {
       return ''
     }
-  })
+  }, [memberId])
+  // A member who has never changed location shops their own branch, which the
+  // session already knows — so the first request has a location to name even
+  // before anything is saved.
+  const ownBranchCode = String(user?.branchCode || '')
+  const branchCode = pickedBranch || savedBranch || ownBranchCode
 
   const changeBranch = useCallback(
     (code) => {
-      setBranchCode(code || '')
+      setPickedBranch(code || '')
       try {
         localStorage.setItem(`${STORAGE_KEY}_${memberId}`, code || '')
       } catch {}
