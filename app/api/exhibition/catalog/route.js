@@ -45,6 +45,32 @@ const PAGE_MAX = 60
 const PRODUCT_COLS =
   'id, cycle_id, vendor_id, branch_id, category_id, name, sku, unit, vendor_price, price_eff, discount_pct, qty, image_url, vendors:vendor_id(name, code), categories:category_id(name), exhibition_stock_holds(qty, member_id, expires_at)'
 
+// The shell (season, branches, stands) and the facets (shelf counts, price
+// bounds, per-stand counts) change when the desk edits the exhibition, not when
+// a member scrolls, and one Supabase round trip costs ~200ms. Holding them for
+// 20 seconds turns the shop's first request into a single read — the page — on
+// every invocation after the first. The browser already caches the whole
+// response for 30 seconds (next.config.js), so this does not make the shop any
+// staler than it already is.
+const SHELL_TTL_MS = 20_000
+const shellCache = new Map()
+const facetsCache = new Map()
+
+function readCache(cache, key) {
+  const hit = cache.get(key)
+  if (!hit) return null
+  if (Date.now() - hit.at > SHELL_TTL_MS) {
+    cache.delete(key)
+    return null
+  }
+  return hit.value
+}
+
+function writeCache(cache, key, value, max = 500) {
+  if (cache.size >= max) cache.delete(cache.keys().next().value)
+  cache.set(key, { value, at: Date.now() })
+}
+
 function isMissingTable(error, table) {
   const code = String(error?.code || '')
   if (code === '42P01') return true
@@ -79,20 +105,27 @@ function orderFor(sort) {
 
 export async function GET(req) {
   try {
-    const { searchParams } = new URL(req.url)
-    const scope = await resolveMemberScope(req, searchParams.get('member_id'), { allow: ['member', 'admin'] })
-    if (!scope.ok) return scope.response
-    const memberId = scope.memberId
-    if (!memberId) return NextResponse.json({ ok: false, error: 'member_id is required' }, { status: 400 })
-
-    const supabase = createClient()
     const startedAt = Date.now()
     const stages = {}
     const mark = (name) => {
       stages[name] = Date.now() - startedAt
     }
 
+    const { searchParams } = new URL(req.url)
+    const scope = await resolveMemberScope(req, searchParams.get('member_id'), { allow: ['member', 'admin'] })
+    if (!scope.ok) return scope.response
+    const memberId = scope.memberId
+    if (!memberId) return NextResponse.json({ ok: false, error: 'member_id is required' }, { status: 400 })
+    mark('session')
+
+    const supabase = createClient()
+
     // ── One read: the season, the branches, the stands ─────────────
+    const shellKey = `shell:${memberId}`
+    let shell = readCache(shellCache, shellKey)
+    if (shell) {
+      mark('shell:cached')
+    } else {
     const shellRes = await supabase.rpc('exhibition_shop_shell', { p_member_id: memberId })
     if (shellRes.error) {
       if (isMissingTable(shellRes.error, 'exhibition')) {
@@ -109,9 +142,10 @@ export async function GET(req) {
       }
       return NextResponse.json({ ok: false, error: shellRes.error.message }, { status: 500 })
     }
+    shell = shellRes.data || {}
+    writeCache(shellCache, shellKey, shell)
     mark('shell')
-
-    const shell = shellRes.data || {}
+    }
     if (shell.member_found === false) return NextResponse.json({ ok: false, error: 'Member not found' }, { status: 404 })
 
     const cycle = shell.cycle || null
@@ -206,12 +240,17 @@ export async function GET(req) {
     }
 
     // The page and its facets are independent: one read each, at the same time.
+    const facetsKey = `facets:${cycleId}:${selectedBranchId}`
+    const cachedFacets = selectedBranchId ? readCache(facetsCache, facetsKey) : null
     const [productsRes, facetsRes] = await Promise.all([
       productsQuery,
-      selectedBranchId
-        ? supabase.rpc('exhibition_catalog_facets', { p_cycle_id: cycleId, p_branch_id: selectedBranchId })
-        : Promise.resolve({ data: null }),
+      cachedFacets
+        ? Promise.resolve({ data: cachedFacets })
+        : selectedBranchId
+          ? supabase.rpc('exhibition_catalog_facets', { p_cycle_id: cycleId, p_branch_id: selectedBranchId })
+          : Promise.resolve({ data: null }),
     ])
+    if (!cachedFacets && facetsRes?.data) writeCache(facetsCache, facetsKey, facetsRes.data, 50)
     if (productsRes.error) {
       if (isMissingTable(productsRes.error, 'exhibition')) {
         return NextResponse.json(
