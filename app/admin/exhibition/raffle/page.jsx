@@ -8,7 +8,7 @@
 // index is picked first and the wheel is spun to land on it. Every ticket
 // holder is on the wheel — no finalist draw, no redraw — and each winner is
 // taken off it, so one member cannot win twice in a season.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Mail, RefreshCw, Search, Ticket, Trophy } from 'lucide-react'
 import ProtectedRoute from '../../../components/ProtectedRoute'
 import Badge from '../../../components/ui/Badge'
@@ -289,6 +289,27 @@ export default function ExhibitionRafflePage() {
   // Audit trail: every completed spin is stored server-side, and the page
   // reloads this season's past draws alongside the entries.
   const [draws, setDraws] = useState([])
+  // Which location's draws the desk is reading. '' is everything, 'season' is
+  // the draws that belong to no location (the season-wide view).
+  const [drawLocation, setDrawLocation] = useState('')
+  // The locations the recorded draws name, taken from the draws themselves so a
+  // row stays reachable after its branch is renamed or closed.
+  const drawLocations = useMemo(() => {
+    const named = new Map()
+    for (const d of draws) {
+      const id = Number(d.branch_id || 0)
+      if (id > 0 && !named.has(id)) named.set(id, d.branch_name || `Branch #${id}`)
+    }
+    return [...named]
+      .map(([id, name]) => ({ value: String(id), name }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }, [draws])
+
+  const visibleDraws = useMemo(() => {
+    if (!drawLocation) return draws
+    if (drawLocation === 'season') return draws.filter((d) => !Number(d.branch_id || 0))
+    return draws.filter((d) => String(d.branch_id || '') === drawLocation)
+  }, [draws, drawLocation])
   // A settled draw that the server has not accepted yet, and whether a retry is
   // in flight. While one is held the wheel is locked: spinning again would throw
   // away a winner the hall has already seen.
@@ -935,9 +956,30 @@ export default function ExhibitionRafflePage() {
             <Card className="p-5">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h2 className="text-sm font-semibold text-fg">Past draws</h2>
-                <span className="text-xs text-muted">
-                  {draws.length} recorded{cycle ? ` · ${qualifyingLabel}` : ''}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {draws.length > 0 && (
+                    <Select
+                      value={drawLocation}
+                      onChange={(e) => setDrawLocation(e.target.value)}
+                      className="w-48"
+                      aria-label="Filter past draws by location"
+                    >
+                      <option value="">All draws</option>
+                      <option value="season">Season-wide (All locations)</option>
+                      {drawLocations.map((l) => (
+                        <option key={l.value} value={l.value}>
+                          {l.name}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                  <span className="text-xs text-muted">
+                    {drawLocation && visibleDraws.length !== draws.length
+                      ? `${visibleDraws.length} of ${draws.length} recorded`
+                      : `${draws.length} recorded`}
+                    {cycle ? ` · ${qualifyingLabel}` : ''}
+                  </span>
+                </div>
               </div>
 
               {drawNote && (
@@ -972,6 +1014,12 @@ export default function ExhibitionRafflePage() {
 
               {draws.length === 0 ? (
                 <p className="text-sm text-muted">No draws recorded for this season yet.</p>
+              ) : visibleDraws.length === 0 ? (
+                <p className="text-sm text-muted">
+                  {drawLocation === 'season'
+                    ? 'Every draw this season was for a location — none were season-wide.'
+                    : `No draws at ${drawLocations.find((l) => l.value === drawLocation)?.name || 'that location'} yet.`}
+                </p>
               ) : (
                 <Table>
                   <THead>
@@ -985,7 +1033,7 @@ export default function ExhibitionRafflePage() {
                     </TR>
                   </THead>
                   <TBody>
-                    {draws.map((d) => (
+                    {visibleDraws.map((d) => (
                       <TR key={d.id}>
                         <TD className="whitespace-nowrap pl-0 text-xs text-muted">{stamp(d.drawn_at)}</TD>
                         <TD className="text-xs text-muted">{d.cycle_name || `#${d.cycle_id}`}</TD>
