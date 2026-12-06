@@ -4,6 +4,7 @@ import { getVendorContext } from '../../../_session'
 import { cleanProductImages } from '@/lib/exhibitionProductImages'
 import { deleteBlockReason, orderLineBlockReason } from '@/lib/exhibitionProductDelete'
 import { STOCK_OUT_KIND } from '@/lib/stockOutAlerts'
+import { refreshVendorShelfKeys } from '@/lib/exhibitionShelfKeys'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -173,6 +174,17 @@ export async function PATCH(req, { params }) {
     }
     const { data, error } = saved
     if (error) return NextResponse.json({ error: error.message || 'Failed to update product' }, { status: 500 })
+
+    // The shelf comes from the listing's own words and its stand's other
+    // products, so a rename or a category change can move it. Recompute the
+    // stand's shelves here rather than leaving the row to be fixed later.
+    if (patch.name !== undefined || patch.category_id !== undefined || patch.status !== undefined) {
+      try {
+        await refreshVendorShelfKeys(supabase, ctx.vendor_id)
+      } catch (e) {
+        console.warn('[vendor-product] shelf refresh failed for stand', ctx.vendor_id, e?.message || e)
+      }
+    }
 
     // Putting stock back answers the sold-out alert: clear the stand's unread
     // alerts for this product so the popup and the bell stop asking for a

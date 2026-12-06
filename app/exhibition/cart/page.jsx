@@ -56,6 +56,10 @@ function ExhibitionCartContent() {
   const [department, setDepartment] = useState('')
   const [paymentOption, setPaymentOption] = useState('Savings')
   const [eligibility, setEligibility] = useState({ savingsEligible: 0, loanEligible: 0 })
+  // The saved basket is on screen immediately; the limit is a separate answer
+  // that arrives later. Until it does, the summary must say it is checking
+  // rather than compare the total against a ₦0 limit.
+  const [eligibilityPending, setEligibilityPending] = useState(true)
   const [loanRatePct, setLoanRatePct] = useState(13)
   // Whether the season measures the loan limit on the repayable total or on
   // the goods value. The season rules here, exactly as the checkout RPC reads
@@ -90,6 +94,10 @@ function ExhibitionCartContent() {
         const raw = localStorage.getItem(`exhibitionCart_${memberId}`)
         if (!cancelled) setCart(raw ? JSON.parse(raw) : [])
       } catch {}
+      // The basket and its totals are local: paint them now instead of holding
+      // the whole page behind the delivery-branch, catalogue and eligibility
+      // reads. Those fill in below, and the limit tile says it is checking.
+      if (!cancelled) setLoading(false)
       try {
         // Ask the catalogue for this cart's own lines only — the shop pages its
         // catalogue now, so a bare call would no longer carry every product the
@@ -172,7 +180,10 @@ function ExhibitionCartContent() {
           setIncludeInterestInCap(elig.cycle?.include_interest_in_cap !== false)
         }
       } catch {}
-      if (!cancelled) setLoading(false)
+      if (!cancelled) {
+        setLoading(false)
+        setEligibilityPending(false)
+      }
     })()
     return () => { cancelled = true }
   }, [memberId])
@@ -286,11 +297,14 @@ function ExhibitionCartContent() {
   // and a disabled Submit until they noticed the Loan tab. Move them to Loan
   // automatically — the only payment method actually open to them.
   useEffect(() => {
+    // Not before the figure arrives — a still-loading limit reads as ₦0 and
+    // would move a Savings member to Loan for no reason.
+    if (eligibilityPending) return
     if (Number(eligibility.savingsEligible || 0) > 0) return
     if (paymentOption !== 'Savings') return
     setPaymentOption('Loan')
     persist(`exhibitionPaymentOption_${memberId}`, 'Loan')
-  }, [eligibility.savingsEligible, paymentOption, memberId])
+  }, [eligibilityPending, eligibility.savingsEligible, paymentOption, memberId])
 
   // Restore saved delivery/department/payment
   useEffect(() => {
@@ -333,23 +347,25 @@ function ExhibitionCartContent() {
   const totalWithInterest = paymentOption === 'Loan' ? cartTotal + loanInterest : cartTotal
 
   const currentLimit = paymentOption === 'Savings' ? Number(eligibility.savingsEligible || 0) : Number(eligibility.loanEligible || 0)
+  const limitKnown = !eligibilityPending
   // What the limit is measured against. When the season excludes interest the
   // RPC checks the goods value (principal), so a member inside their room could
   // still be refused here for interest the co-op does not count — the exact
   // "Total exceeds Loan limit" dead end seen on a cart that fits.
   const amountAgainstLimit = paymentOption === 'Loan' && !includeInterestInCap ? cartTotal : totalWithInterest
-  const overLimit = amountAgainstLimit > currentLimit
-  const canSubmit = cart.length > 0 && !overLimit && deliveryBranch && department
+  const overLimit = limitKnown && amountAgainstLimit > currentLimit
+  const canSubmit = cart.length > 0 && !overLimit && limitKnown && deliveryBranch && department
 
   const submitDisabledReason = useMemo(() => {
     if (submitting) return null
     if (cart.length === 0) return 'Add at least one product to your cart.'
     if (!open) return 'The exhibition is closed.'
+    if (!limitKnown) return 'Checking your limit — this takes a moment.'
     if (!deliveryBranch) return 'Select a delivery branch to continue.'
     if (!department) return 'Select your department to continue.'
     if (overLimit) return `Total exceeds your ${paymentOption} limit. Reduce quantities or switch payment method.`
     return null
-  }, [cart.length, department, deliveryBranch, open, overLimit, paymentOption, submitting])
+  }, [cart.length, department, deliveryBranch, limitKnown, open, overLimit, paymentOption, submitting])
 
   const submitOrder = async () => {
     if (!canSubmit) return
@@ -681,9 +697,11 @@ function ExhibitionCartContent() {
                   )}
                   <div className="rounded-xl border border-brand/20 bg-brand-subtle/60 px-2 py-2.5 text-center">
                     <div className="text-sm font-bold tabular-nums text-brand-fg sm:text-base">
-                      {naira(currentLimit)}
+                      {limitKnown ? naira(currentLimit) : '—'}
                     </div>
-                    <div className="text-chips font-medium text-brand-fg">Limit ({paymentOption})</div>
+                    <div className="text-chips font-medium text-brand-fg">
+                      {limitKnown ? `Limit (${paymentOption})` : 'Limit — checking…'}
+                    </div>
                   </div>
                 </div>
 

@@ -3,9 +3,11 @@
 // Recomputes and stores the shelf every product belongs on (the shop's own
 // logic, run once) so the catalogue can filter and page by shelf in SQL.
 //
-// Run it after a bulk import, or for a season whose products predate the
-// shelf_key column. Product create/edit refreshes its own stand, so this is a
-// repair pass rather than something to run constantly.
+// Nothing needs this to keep the shop correct — a product gets its shelf when
+// it is created, imported or approved, and the catalogue repairs any row that
+// arrives by another route (a direct SQL insert) on its own after a shop
+// request. This stays as the one-button sweep for a whole season, for example
+// after restoring data by hand or when the shelf rules themselves change.
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
 import { validateSession } from '@/lib/validation'

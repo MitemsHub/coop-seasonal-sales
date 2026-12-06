@@ -23,10 +23,21 @@ import { vendorDeclared } from '../../../lib/exhibitionVendorCategories'
 
 function AllStandsContent() {
   const router = useRouter()
-  const { catalog, error, loading, availableBranches, branchCode, branchName, changeBranch, facets, products } = useExhibitionShop({ pageSize: 60 })
+  const {
+    catalog,
+    stands: railStands,
+    error,
+    loading,
+    availableBranches,
+    branchCode,
+    branchName,
+    changeBranch,
+    facets,
+    products,
+  } = useExhibitionShop({ pageSize: 60 })
   const [query, setQuery] = useState('')
 
-  const vendors = useMemo(() => catalog?.vendors || [], [catalog])
+  const vendors = useMemo(() => railStands || [], [railStands])
 
   // Each stand's own products, for the thumbnail strip on its card. Only the
   // first page is loaded, so a card may show fewer thumbs than the stand has;

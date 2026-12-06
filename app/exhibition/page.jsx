@@ -36,6 +36,7 @@ function ExhibitionShopContent() {
   const router = useRouter()
   const {
     catalog,
+    stands: railStands,
     products,
     total,
     hasMore,
@@ -73,10 +74,13 @@ function ExhibitionShopContent() {
     return map
   }, [products])
 
+  // The rail's list arrives from its own cached request; until it does, its
+  // size comes from the per-stand facet counts the product page already has.
   const sellableStands = useMemo(
-    () => (catalog?.vendors || []).filter((v) => (vendorCounts[Number(v.id)] || 0) > 0),
-    [catalog, vendorCounts]
+    () => railStands.filter((v) => (vendorCounts[Number(v.id)] || 0) > 0),
+    [railStands, vendorCounts]
   )
+  const standCount = railStands.length ? sellableStands.length : (facets?.vendors || []).length
 
   const stands = useMemo(() => {
     if (!q) return sellableStands
@@ -139,7 +143,7 @@ function ExhibitionShopContent() {
               <p className="mt-1 text-sm text-muted">
                 {loading
                   ? 'Loading this season…'
-                  : `${sellableStands.length} stand${sellableStands.length === 1 ? '' : 's'} · ${branchTotal.toLocaleString()} product${branchTotal === 1 ? '' : 's'}${catalog?.cycle?.ends_at ? ` · ends ${new Date(catalog.cycle.ends_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}`}
+                  : `${standCount} stand${standCount === 1 ? '' : 's'} · ${branchTotal.toLocaleString()} product${branchTotal === 1 ? '' : 's'}${catalog?.cycle?.ends_at ? ` · ends ${new Date(catalog.cycle.ends_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}`}
               </p>
             </div>
 

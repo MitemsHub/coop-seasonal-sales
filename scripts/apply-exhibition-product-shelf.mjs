@@ -53,7 +53,7 @@ try {
      where cycle_id = 1 and status = 'active' and approval_status = 'approved'`)
   console.log('  products:', fill.rows[0])
   if (fill.rows[0].with_shelf === 0) {
-    console.log('  shelf_key is empty — run POST /api/admin/exhibition/products/shelves to fill it.')
+    console.log('  shelf_key is empty — no manual step: the next shop request repairs the stands on its own.')
   }
 } finally {
   await c.end()

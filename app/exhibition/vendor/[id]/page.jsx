@@ -37,6 +37,7 @@ function VendorHubContent() {
   // another branch's hub cannot show "0 products".
   const {
     catalog,
+    stands: railStands,
     error,
     loading,
     products: standProducts,
@@ -109,10 +110,10 @@ function VendorHubContent() {
   }, [vendorId])
 
   const vendor = useMemo(() => {
-    const listed = catalog?.vendors?.find((v) => v.id === vendorId) || null
+    const listed = railStands?.find((v) => v.id === vendorId) || null
     if (!listed) return detail
     return { ...listed, ...(detail || {}) }
-  }, [catalog, detail, vendorId])
+  }, [railStands, detail, vendorId])
   const products = standProducts
 
   if (!loading && catalog && !catalog.open) {

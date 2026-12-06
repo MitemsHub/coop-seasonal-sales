@@ -33,7 +33,7 @@
 import { NextResponse, after } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
 import { resolveMemberScope } from '@/lib/memberScope'
-import { vendorAbout, vendorDeclared } from '@/lib/exhibitionVendorCategories'
+import { vendorDeclared } from '@/lib/exhibitionVendorCategories'
 import { describeBranchParticipation } from '@/lib/exhibitionBranchAccess'
 import { getShopShell, getShopFacets } from '@/lib/exhibitionShopCache'
 import { repairUnshelvedVendors } from '@/lib/exhibitionShelfRepair'
@@ -70,29 +70,6 @@ function cleanSearch(value) {
     .replace(/[%,()*\\]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-}
-
-// A stand's one-line pitch, for the rail card. The full about, the pickup
-// instructions and the opening hours belong to the stand's own page and are
-// read there (GET /api/exhibition/stand-detail), so they are not repeated in
-// this list 117 times on every page.
-function aboutLine(v) {
-  const line = String(v.about || '').trim() || vendorAbout(v.name)
-  return line.length > 110 ? `${line.slice(0, 109).trimEnd()}…` : line
-}
-
-// One stand as the grid and the featured rail draw it.
-function vendorForList(v) {
-  return {
-    id: Number(v.id),
-    name: v.name || '',
-    category: v.category || vendorDeclared(v.name),
-    hall: v.hall || '',
-    address: v.address || '',
-    stand_number: v.stand_number || '',
-    banner_url: v.banner_url || '',
-    about_line: aboutLine(v),
-  }
 }
 
 function orderFor(sort) {
@@ -271,15 +248,6 @@ export async function GET(req) {
     const total = Number(productsRes.count || 0)
     const facetsRaw = (facetsRes.ok && facetsRes.facets) || {}
 
-    // Stands with a product at this pickup location. The rail already hides the
-    // rest (their count is 0), so they need not be on the wire; when the facet
-    // read fails, every stand is kept rather than an empty rail.
-    const sellingVendorIds = new Set(
-      (Array.isArray(facetsRaw.vendors) ? facetsRaw.vendors : [])
-        .map((v) => Number(v.id))
-        .filter((id) => id > 0)
-    )
-
     // A product that reached the table without going through the product,
     // import or approval route (a direct insert, a script) has no shelf and so
     // no pill. The facet read reports those stands; repair them once this
@@ -342,6 +310,10 @@ export async function GET(req) {
         limit,
         has_more: offset + products.length < total,
         branch: selectedBranch?.name || '',
+        // The rail asks for its stands with this code, so it lists the same
+        // pickup location the grid is showing even when the member's saved
+        // branch and their own differ.
+        branch_code: selectedBranch?.code || '',
         cycle: {
           id: cycleId,
           name: cycle.name || '',
@@ -351,19 +323,10 @@ export async function GET(req) {
           starts_at: cycle.starts_at || null,
           ends_at: cycle.ends_at || null,
         },
-        // Only what the grid and the rail draw. The full stand record (about,
-        // hours, pickup instructions, phone, WhatsApp, minimum order) is read
-        // by the stand page when it opens, like product-detail, instead of
-        // riding on all the stands in every catalogue page (~47KB of the
-        // ~61KB response). The shelf labels are derived from `category` by the
-        // same lib/exhibitionShelf function on both sides, so they are not
-        // repeated here either. A page after the first carries no stands at
-        // all: the hook keeps the ones it already has, and infinite scroll
-        // should not re-download the rail on every page.
-        vendors:
-          offset > 0
-            ? []
-            : (sellingVendorIds.size ? vendors.filter((v) => sellingVendorIds.has(Number(v.id))) : vendors).map(vendorForList),
+        // A page carries products and facet counts, nothing else. The stands
+        // the rail draws come from GET /api/exhibition/stands/rail, cached per
+        // branch — they were ~26KB of this response and did not change as the
+        // member scrolled, so every page paid for them.
         categories: categories.map((c) => ({ id: Number(c.id), name: c.name || '' })),
         products,
         availableBranches,

@@ -56,6 +56,11 @@ export default function useExhibitionShop({ pageSize = 24, initialVendorId = nul
 
   // ── Catalogue pages ──────────────────────────────────────────────
   const [catalog, setCatalog] = useState(null)
+  // The rail's stands arrive on their own cached request (they are ~26KB and do
+  // not change as the member scrolls), so a product page carries products and
+  // facet counts only.
+  const [stands, setStands] = useState([])
+  const [standsLoading, setStandsLoading] = useState(true)
   const [products, setProducts] = useState([])
   const [total, setTotal] = useState(0)
   const [hasMore, setHasMore] = useState(false)
@@ -129,6 +134,29 @@ export default function useExhibitionShop({ pageSize = 24, initialVendorId = nul
     return () => controller.abort()
   }, [params, enabled, memberId])
 
+  // ── The rail ─────────────────────────────────────────────────────
+  // Asked for once the catalogue names the pickup location (the server may
+  // have chosen the member's own branch when none was saved), then again only
+  // when the location changes.
+  useEffect(() => {
+    if (!enabled || !memberId) {
+      setStandsLoading(false)
+      return undefined
+    }
+    const code = catalog?.branch_code || branchCode
+    if (!code) return undefined
+    const controller = new AbortController()
+    setStandsLoading(true)
+    fetch(`/api/exhibition/stands/rail?branch_code=${encodeURIComponent(code)}`, { signal: controller.signal })
+      .then((r) => r.json())
+      .then((json) => {
+        if (json?.ok) setStands(json.stands || [])
+      })
+      .catch(() => {})
+      .finally(() => setStandsLoading(false))
+    return () => controller.abort()
+  }, [catalog?.branch_code, branchCode, enabled, memberId])
+
   // A saved pickup location that is no longer selling must not strand the
   // shop on an empty catalogue: move to a branch that is open. No saved
   // location is left alone — the server already picked the member's branch, so
@@ -192,6 +220,8 @@ export default function useExhibitionShop({ pageSize = 24, initialVendorId = nul
 
   return {
     catalog,
+    stands,
+    standsLoading,
     products,
     total,
     hasMore,

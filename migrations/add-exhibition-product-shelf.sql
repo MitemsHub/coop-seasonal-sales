@@ -14,10 +14,13 @@
 -- With those two columns the list can be filtered, sorted and paged by
 -- PostgREST with an exact count — a page of 24 instead of the whole market.
 --
--- shelf_key is filled by POST /api/admin/exhibition/products/shelves (runs the
--- same library) and refreshed per vendor when a product is created or edited.
--- Products added before that runs have a null shelf_key: they still appear in
--- "All" and in search, they just do not carry a shelf pill yet.
+-- shelf_key is written when a product is created, imported or approved (those
+-- routes run the same library for the product's stand). A row that reaches the
+-- table by another path — a direct SQL insert, a script — is picked up by the
+-- catalogue itself after the next shop request and repaired, so there is no
+-- manual step: the facet read reports those stands and the catalogue places
+-- them. Until that moment such a product still appears in "All" and in search,
+-- it just has no shelf pill yet.
 --
 -- Safe to re-run.
 -- =====================================================================
