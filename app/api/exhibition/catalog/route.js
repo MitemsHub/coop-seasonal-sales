@@ -18,9 +18,10 @@
 // route read every product in the branch (9,148 rows, 3.98MB) on every shop
 // load so the browser could filter them; that was ~3.1 seconds.
 //
-// Two round trips, not five. The season, the member's branch, the selling
-// branches, the categories and the stands arrive as one JSON document
-// (exhibition_shop_shell), and the page arrives with the other members' stock
+// One round trip for the first load: the season, the selling branches, the
+// categories and the stands come from a shared cache (see
+// lib/exhibitionShopCache.js — Vercel's Data Cache, so a cold instance does
+// not pay for them again), and the page arrives with the other members' stock
 // holds embedded in the same read. Server-Timing reports each stage, because
 // the first version answered in 1.4s and the stages, not a guess, said why.
 //
@@ -35,6 +36,7 @@ import { resolveMemberScope } from '@/lib/memberScope'
 import { vendorShelfLabels } from '@/lib/exhibitionShelf'
 import { vendorAbout, vendorDeclared } from '@/lib/exhibitionVendorCategories'
 import { describeBranchParticipation } from '@/lib/exhibitionBranchAccess'
+import { getShopShell, getShopFacets } from '@/lib/exhibitionShopCache'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -44,32 +46,6 @@ const PAGE_MAX = 60
 
 const PRODUCT_COLS =
   'id, cycle_id, vendor_id, branch_id, category_id, name, sku, unit, vendor_price, price_eff, discount_pct, qty, image_url, vendors:vendor_id(name, code), categories:category_id(name), exhibition_stock_holds(qty, member_id, expires_at)'
-
-// The shell (season, branches, stands) and the facets (shelf counts, price
-// bounds, per-stand counts) change when the desk edits the exhibition, not when
-// a member scrolls, and one Supabase round trip costs ~200ms. Holding them for
-// 20 seconds turns the shop's first request into a single read — the page — on
-// every invocation after the first. The browser already caches the whole
-// response for 30 seconds (next.config.js), so this does not make the shop any
-// staler than it already is.
-const SHELL_TTL_MS = 20_000
-const shellCache = new Map()
-const facetsCache = new Map()
-
-function readCache(cache, key) {
-  const hit = cache.get(key)
-  if (!hit) return null
-  if (Date.now() - hit.at > SHELL_TTL_MS) {
-    cache.delete(key)
-    return null
-  }
-  return hit.value
-}
-
-function writeCache(cache, key, value, max = 500) {
-  if (cache.size >= max) cache.delete(cache.keys().next().value)
-  cache.set(key, { value, at: Date.now() })
-}
 
 function isMissingTable(error, table) {
   const code = String(error?.code || '')
@@ -103,6 +79,24 @@ function orderFor(sort) {
   return [['name', true], ['id', true]]
 }
 
+// The member's own branch is already in their signed session, so the usual
+// case costs no read at all. Staff sessions carry no member identity, and an
+// older token may predate the branch claim; those look the member up.
+async function memberBranchFor(supabase, scope) {
+  const claimBranch = Number(scope.claims?.branch_id || 0)
+  if (scope.role === 'member' && claimBranch) return { branchId: claimBranch, found: true }
+  if (!scope.memberId) return { branchId: claimBranch, found: true }
+
+  const { data, error } = await supabase
+    .from('members')
+    .select('branch_id')
+    .eq('member_id', scope.memberId)
+    .maybeSingle()
+  if (error) return { branchId: claimBranch, found: true }
+  if (!data) return { branchId: claimBranch, found: false }
+  return { branchId: Number(data.branch_id) || claimBranch, found: true }
+}
+
 export async function GET(req) {
   try {
     const startedAt = Date.now()
@@ -120,14 +114,9 @@ export async function GET(req) {
 
     const supabase = createClient()
 
-    // ── One read: the season, the branches, the stands ─────────────
-    const shellKey = `shell:${memberId}`
-    let shell = readCache(shellCache, shellKey)
-    if (shell) {
-      mark('shell:cached')
-    } else {
-    const shellRes = await supabase.rpc('exhibition_shop_shell', { p_member_id: memberId })
-    if (shellRes.error) {
+    // ── The season, the branches, the stands (shared, not per instance) ──
+    const shellRes = await getShopShell()
+    if (!shellRes.ok) {
       if (isMissingTable(shellRes.error, 'exhibition')) {
         return NextResponse.json(
           { ok: false, error: 'Coop Exhibition is not set up yet. Run the exhibition migration in Supabase.' },
@@ -136,17 +125,14 @@ export async function GET(req) {
       }
       if (String(shellRes.error.code || '') === 'PGRST202') {
         return NextResponse.json(
-          { ok: false, error: 'The exhibition shop is missing its catalogue function. Run migrations/add-exhibition-shop-shell.sql.' },
+          { ok: false, error: 'The exhibition shop is missing its catalogue function. Run migrations/add-exhibition-shop-shell-global.sql.' },
           { status: 500 }
         )
       }
       return NextResponse.json({ ok: false, error: shellRes.error.message }, { status: 500 })
     }
-    shell = shellRes.data || {}
-    writeCache(shellCache, shellKey, shell)
-    mark('shell')
-    }
-    if (shell.member_found === false) return NextResponse.json({ ok: false, error: 'Member not found' }, { status: 404 })
+    const shell = shellRes.shell || {}
+    mark(`shell-${shellRes.source}`)
 
     const cycle = shell.cycle || null
     if (!cycle) {
@@ -157,7 +143,7 @@ export async function GET(req) {
     const vendors = shell.vendors || []
     const categories = shell.categories || []
 
-    // ── Which pickups can be offered ───────────────────────────────
+    // ── Which pickup can be offered ────────────────────────────────
     // The shell already dropped branches without a sellable product; whether a
     // remaining one is selling right now is the same rule the desk uses.
     const seasonWindow = { opens_at: cycle.starts_at, closes_at: cycle.ends_at }
@@ -171,13 +157,15 @@ export async function GET(req) {
       cycleName: cycle.name || '',
     }))
 
+    const memberBranch = await memberBranchFor(supabase, scope)
+    if (!memberBranch.found) return NextResponse.json({ ok: false, error: 'Member not found' }, { status: 404 })
+
     const requestedCode = String(searchParams.get('branch_code') || '').trim().toUpperCase()
     const requestedBranch = requestedCode
       ? openBranches.find((b) => String(b.code || '').toUpperCase() === requestedCode)
       : null
-    const memberBranchId = Number(shell.member_branch_id) || 0
-    const memberBranch = openBranches.find((b) => Number(b.id) === memberBranchId)
-    const selectedBranch = requestedBranch || memberBranch || openBranches[0] || null
+    const ownBranch = openBranches.find((b) => Number(b.id) === Number(memberBranch.branchId))
+    const selectedBranch = requestedBranch || ownBranch || openBranches[0] || null
     const selectedBranchId = Number(selectedBranch?.id) || 0
 
     // ── One page of products (+ the holds other carts are sitting on) ──
@@ -230,7 +218,7 @@ export async function GET(req) {
         if (categoryIds.length) clauses.push(`category_id.in.(${categoryIds.join(',')})`)
         groups.push(`or(${clauses.join(',')})`)
       }
-      if (inStock) groups.push('or(qty.is.null,qty.gt.0)')
+      if (inStock) groups.push('or(qty.is.null,qty.gt(0))')
       if (groups.length) productsQuery = productsQuery.or(groups.length === 1 ? groups[0] : `and(${groups.join(',')})`)
 
       for (const [col, asc] of orderFor(sort)) {
@@ -240,17 +228,10 @@ export async function GET(req) {
     }
 
     // The page and its facets are independent: one read each, at the same time.
-    const facetsKey = `facets:${cycleId}:${selectedBranchId}`
-    const cachedFacets = selectedBranchId ? readCache(facetsCache, facetsKey) : null
-    const [productsRes, facetsRes] = await Promise.all([
-      productsQuery,
-      cachedFacets
-        ? Promise.resolve({ data: cachedFacets })
-        : selectedBranchId
-          ? supabase.rpc('exhibition_catalog_facets', { p_cycle_id: cycleId, p_branch_id: selectedBranchId })
-          : Promise.resolve({ data: null }),
-    ])
-    if (!cachedFacets && facetsRes?.data) writeCache(facetsCache, facetsKey, facetsRes.data, 50)
+    const facetsPromise = selectedBranchId
+      ? getShopFacets(cycleId, selectedBranchId)
+      : Promise.resolve({ ok: true, facets: null, source: 'none' })
+    const [productsRes, facetsRes] = await Promise.all([productsQuery, facetsPromise])
     if (productsRes.error) {
       if (isMissingTable(productsRes.error, 'exhibition')) {
         return NextResponse.json(
@@ -260,11 +241,12 @@ export async function GET(req) {
       }
       return NextResponse.json({ ok: false, error: productsRes.error.message }, { status: 500 })
     }
+    mark(`facets-${facetsRes.source}`)
     mark('page')
 
     const rows = productsRes.data || []
     const total = Number(productsRes.count || 0)
-    const facetsRaw = facetsRes?.data || {}
+    const facetsRaw = (facetsRes.ok && facetsRes.facets) || {}
     const now = Date.now()
 
     const products = rows.map((p) => {
