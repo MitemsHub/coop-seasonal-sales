@@ -33,6 +33,7 @@ const argOf = (name, fallback) => {
 }
 const SEQ = argOf('seq', 3)
 const BURST = argOf('burst', 8)
+const KEEP_ALIVE = args.includes('--keepalive')
 const BASE = process.env.MEASURE_BASE || 'https://sales.cbncoopng.com'
 const MEMBER = process.env.MEASURE_MEMBER || 'A27542'
 
@@ -55,6 +56,8 @@ const token = await sign(
   900
 )
 
+const keepAliveAgent = new https.Agent({ keepAlive: true, maxSockets: 2 })
+
 function request(cb) {
   const url = new URL(`${BASE}/api/exhibition/catalog`)
   url.searchParams.set('limit', '24')
@@ -64,18 +67,21 @@ function request(cb) {
   const at = () => Number(process.hrtime.bigint() - started) / 1e6
   const t = { connect: null, ttfb: null, total: null }
 
-  // keepAlive off: every run is a first request from a new connection, the
-  // member's real cold page load.
+  // keepAlive off by default: every run is a first request from a new
+  // connection, the member's real cold page load. --keepalive reuses one
+  // socket, which is what a visitor's second request sees (and keeps a slow
+  // local TLS handshake out of the TTFB).
   const req = https.request(
     url,
     {
       method: 'GET',
-      agent: new https.Agent({ keepAlive: false }),
+      agent: KEEP_ALIVE ? keepAliveAgent : new https.Agent({ keepAlive: false }),
       headers: { cookie: `member_token=${token}`, accept: 'application/json', 'user-agent': 'coop-measure/1' },
     },
     (res) => {
       t.ttfb = at()
       let bytes = 0
+      res.on('error', (e) => cb({ ...t, status: res.statusCode, error: e.message }))
       res.on('data', (chunk) => {
         bytes += chunk.length
       })
