@@ -42,24 +42,22 @@ const UNIT_KEYS = ['unit', 'uom', 'measure']
 const QTY_KEYS = ['qty', 'quantity', 'stock', 'quantity in stock']
 const DISCOUNT_KEYS = ['discount_pct', 'discount %', 'discount', 'discount percent', 'discount (%)']
 
-function downloadTemplate() {
-  downloadExcelWorkbook('product-import-template.xlsx', [
-    {
-      name: 'Products',
-      headers: {
-        name: 'Product name',
-        description: 'Description',
-        price: 'Price',
-        discount_pct: 'Discount %',
-        unit: 'Unit',
-        qty: 'Quantity',
-      },
-      // Money and counts read as 15,000 rather than 15000 while staying numeric.
-      formats: { price: '#,##0', discount_pct: '0', qty: '#,##0' },
-      rows: TEMPLATE_ROWS,
+const TEMPLATE_SHEETS = [
+  {
+    name: 'Products',
+    headers: {
+      name: 'Product name',
+      description: 'Description',
+      price: 'Price',
+      discount_pct: 'Discount %',
+      unit: 'Unit',
+      qty: 'Quantity',
     },
-  ])
-}
+    // Money and counts read as 15,000 rather than 15000 while staying numeric.
+    formats: { price: '#,##0', discount_pct: '0', qty: '#,##0' },
+    rows: TEMPLATE_ROWS,
+  },
+]
 
 export default function ProductImportModal({
   open,
@@ -75,6 +73,9 @@ export default function ProductImportModal({
   const [fileName, setFileName] = useState('')
   const [rows, setRows] = useState([])
   const [busy, setBusy] = useState(false)
+  // Building the workbook pulls in the Excel writer, which can take a few
+  // seconds on a phone. Without this the template button looked dead.
+  const [templateBusy, setTemplateBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
 
@@ -85,6 +86,7 @@ export default function ProductImportModal({
     setFileName('')
     setRows([])
     setBusy(false)
+    setTemplateBusy(false)
     setError('')
     setResult(null)
   }, [open])
@@ -93,6 +95,19 @@ export default function ProductImportModal({
     () => (cycleId ? vendors.filter((v) => String(v.cycle_id) === String(cycleId)) : vendors),
     [vendors, cycleId]
   )
+
+  const downloadTemplate = async () => {
+    if (templateBusy) return
+    setError('')
+    setTemplateBusy(true)
+    try {
+      await downloadExcelWorkbook('product-import-template.xlsx', TEMPLATE_SHEETS)
+    } catch {
+      setError('Could not build the Excel template. Check your connection and try again.')
+    } finally {
+      setTemplateBusy(false)
+    }
+  }
 
   const onFile = async (event) => {
     const file = event.target.files?.[0]
@@ -290,8 +305,15 @@ export default function ProductImportModal({
                 Choose file
                 <input type="file" accept={IMPORT_ACCEPT} className="hidden" onChange={onFile} />
               </label>
-              <Button variant="secondary" size="sm" leftIcon={Download} onClick={downloadTemplate}>
-                Excel template
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={Download}
+                onClick={downloadTemplate}
+                loading={templateBusy}
+                disabled={templateBusy}
+              >
+                {templateBusy ? 'Preparing template…' : 'Excel template'}
               </Button>
             </div>
           </div>
