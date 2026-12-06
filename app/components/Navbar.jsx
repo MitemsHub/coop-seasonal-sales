@@ -314,6 +314,7 @@ export default function Navbar() {
                   <CartDropdown
                     food={Number.isFinite(Number(foodCart.count)) ? Number(foodCart.count) : 0}
                     ram={Number.isFinite(Number(ramCart.count)) ? Number(ramCart.count) : 0}
+                    exhibition={Number.isFinite(Number(exhibitionCart.count)) ? Number(exhibitionCart.count) : 0}
                   />
                 </>
               )}
