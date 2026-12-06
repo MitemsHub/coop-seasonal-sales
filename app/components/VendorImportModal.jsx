@@ -56,6 +56,7 @@ export default function VendorImportModal({ open, onClose, cycles = [], branches
   const [branchId, setBranchId] = useState('')
   const [fileName, setFileName] = useState('')
   const [rows, setRows] = useState([])
+  const [parsing, setParsing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
@@ -70,6 +71,7 @@ export default function VendorImportModal({ open, onClose, cycles = [], branches
     setBranchId('')
     setFileName('')
     setRows([])
+    setParsing(false)
     setBusy(false)
     setError('')
     setResult(null)
@@ -94,27 +96,41 @@ export default function VendorImportModal({ open, onClose, cycles = [], branches
       setError('That file is larger than 5 MB. Split it into smaller lists.')
       return
     }
-    const { headers, records } = await readImportFile(file)
-    if (!records.length) {
-      setError('No vendor rows found. Keep the header row and add at least one vendor.')
-      return
+    // Reading a workbook is a download plus a parse. Without this the dialog
+    // showed the file name and a dead Import button for the whole time, which
+    // read as "nothing happened".
+    setParsing(true)
+    try {
+      const { headers, records } = await readImportFile(file)
+      if (!records.length) {
+        setError('No vendor rows found. Keep the header row and add at least one vendor.')
+        return
+      }
+      if (records.length > IMPORT_LIMIT) {
+        setError(`Import at most ${IMPORT_LIMIT} vendors at a time. Split the file into smaller lists.`)
+        return
+      }
+      if (!NAME_KEYS.some((key) => headers.includes(key))) {
+        setError('No "name" column found. Download the template to see the expected columns.')
+        return
+      }
+      setRows(
+        records.map((record) => ({
+          name: pick(record, NAME_KEYS),
+          email: pick(record, EMAIL_KEYS),
+          phone: pick(record, PHONE_KEYS),
+          address: pick(record, ADDRESS_KEYS),
+        }))
+      )
+    } catch (e) {
+      // A file the reader cannot open used to leave the dialog silent, with the
+      // name shown and Import disabled.
+      setError(
+        `${file.name} could not be read (${e?.message || 'unreadable file'}). Save it as .xlsx or .csv from the template and try again.`
+      )
+    } finally {
+      setParsing(false)
     }
-    if (records.length > IMPORT_LIMIT) {
-      setError(`Import at most ${IMPORT_LIMIT} vendors at a time. Split the file into smaller lists.`)
-      return
-    }
-    if (!NAME_KEYS.some((key) => headers.includes(key))) {
-      setError('No "name" column found. Download the template to see the expected columns.')
-      return
-    }
-    setRows(
-      records.map((record) => ({
-        name: pick(record, NAME_KEYS),
-        email: pick(record, EMAIL_KEYS),
-        phone: pick(record, PHONE_KEYS),
-        address: pick(record, ADDRESS_KEYS),
-      }))
-    )
   }
 
   const importRows = async () => {
@@ -249,7 +265,7 @@ export default function VendorImportModal({ open, onClose, cycles = [], branches
             <Button variant="ghost" onClick={close} disabled={busy}>
               Cancel
             </Button>
-            <Button variant="brand" onClick={importRows} loading={busy} disabled={!rows.length}>
+            <Button variant="brand" onClick={importRows} loading={busy} disabled={!rows.length || parsing}>
               {busy && progress.total
                 ? `Importing ${progress.done} / ${progress.total}…`
                 : `Import ${rows.length ? `${rows.length} vendor${rows.length === 1 ? '' : 's'}` : ''}`}
@@ -260,6 +276,36 @@ export default function VendorImportModal({ open, onClose, cycles = [], branches
     >
       {!!error && (
         <div className="mb-4 rounded-xl border border-danger-border bg-danger-bg px-3 py-2.5 text-sm text-danger-fg">{error}</div>
+      )}
+
+      {busy && progress.total > 0 && (
+        <div className="mb-4 rounded-xl border border-line bg-subtle px-4 py-3" role="status" aria-live="polite">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="text-sm font-semibold text-fg">
+              Creating vendor accounts — {progress.done} of {progress.total}
+            </p>
+            <span className="text-xs font-semibold tabular-nums text-muted">
+              {Math.round((progress.done / progress.total) * 100)}%
+            </span>
+          </div>
+          <div
+            className="mt-2 h-2 w-full overflow-hidden rounded-full bg-line"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={progress.total}
+            aria-valuenow={progress.done}
+          >
+            <div
+              className="h-full rounded-full bg-brand transition-[width] duration-300"
+              style={{ width: `${Math.max(2, (progress.done / progress.total) * 100)}%` }}
+            />
+          </div>
+          <p className="mt-1.5 text-xs text-muted">
+            Part {Math.min(Math.floor(progress.done / CHUNK_SIZE) + 1, Math.ceil(progress.total / CHUNK_SIZE))} of{' '}
+            {Math.ceil(progress.total / CHUNK_SIZE)} · {CHUNK_SIZE} stands at a time, each with its own generated
+            passcode. Keep this window open until it finishes.
+          </p>
+        </div>
       )}
 
       {result ? (
@@ -362,6 +408,7 @@ export default function VendorImportModal({ open, onClose, cycles = [], branches
           <div className="rounded-xl border border-dashed border-line bg-subtle px-4 py-6 text-center">
             <FileSpreadsheet className="mx-auto mb-2 h-7 w-7 text-muted" strokeWidth={1.6} />
             <p className="text-sm font-medium text-fg">{fileName || 'Choose an Excel file'}</p>
+            {parsing && <p className="mt-1 text-xs font-medium text-brand">Reading the file…</p>}
             <p className="mt-0.5 text-xs text-muted">Columns: name, email, phone, address. Only name is required — codes and passcodes are generated.</p>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
               <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-on-accent">

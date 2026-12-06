@@ -82,8 +82,23 @@ export async function GET(request) {
       return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
     }
 
+    // The locations this season actually has stands in, for the list's location
+    // picker. Read from every vendor in the cycle (not the filtered rows above),
+    // or narrowing to one branch would empty the picker with no way back.
+    let scope = supabase.from('exhibition_vendors').select('branch_id, branches:branch_id(name, code)')
+    if (cycleId > 0) scope = scope.eq('cycle_id', cycleId)
+    const { data: scopeRows } = await scope
+    const branchMap = new Map()
+    for (const row of scopeRows || []) {
+      const id = Number(row.branch_id)
+      if (!Number.isFinite(id) || id <= 0 || branchMap.has(id)) continue
+      branchMap.set(id, { id, name: row.branches?.name || '', code: row.branches?.code || '' })
+    }
+    const branchOptions = [...branchMap.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)))
+
     return NextResponse.json({
       ok: true,
+      branches: branchOptions,
       vendors: (data || []).map((v) => ({
         ...v,
         branch_name: v.branches?.name || '',

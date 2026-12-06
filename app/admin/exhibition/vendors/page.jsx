@@ -114,6 +114,9 @@ export default function ExhibitionVendorsPage() {
   const [cycles, setCycles] = useState([])
   const [branches, setBranches] = useState([])
   const [cycleFilter, setCycleFilter] = useState('')
+  // More than one branch sells this season now, so the list can be read one
+  // location at a time instead of scrolling a mixed table.
+  const [branchFilter, setBranchFilter] = useState('')
   const [term, setTerm] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -151,6 +154,7 @@ export default function ExhibitionVendorsPage() {
     try {
       const params = new URLSearchParams()
       if (cycleFilter) params.set('cycle_id', cycleFilter)
+      if (branchFilter) params.set('branch_id', branchFilter)
       if (term.trim()) params.set('q', term.trim())
       const [v, c, b] = await Promise.all([
         fetch(`/api/admin/exhibition/vendors?${params}`, { cache: 'no-store' }).then((r) => r.json()),
@@ -163,18 +167,21 @@ export default function ExhibitionVendorsPage() {
         setSelected(new Set())
       } else setMsg({ type: 'error', text: v?.error || 'Failed to load vendors' })
       if (c?.ok) setCycles(c.cycles || [])
-      if (b?.ok) setBranches(b.branches || [])
+      // Prefer the branches this season has stands in; the full branch register
+      // is 39 locations, most with nothing on this list.
+      if (Array.isArray(v?.branches) && v.branches.length) setBranches(v.branches)
+      else if (b?.ok) setBranches(b.branches || [])
     } catch (e) {
       setMsg({ type: 'error', text: e.message })
     } finally {
       setLoading(false)
     }
-  }, [cycleFilter, term])
+  }, [cycleFilter, branchFilter, term])
 
   useEffect(() => {
     load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cycleFilter])
+  }, [cycleFilter, branchFilter])
 
   useEffect(() => {
     const active = cycles.find((c) => c.status === 'active')
@@ -800,6 +807,19 @@ export default function ExhibitionVendorsPage() {
             <option value="">All cycles</option>
             {cycles.map((c) => (
               <option key={c.id} value={c.id}>{c.name} ({c.code})</option>
+            ))}
+          </Select>
+          <Select
+            value={branchFilter}
+            onChange={(e) => setBranchFilter(e.target.value)}
+            className="sm:w-56"
+            aria-label="Filter by location"
+          >
+            <option value="">All locations</option>
+            {branches.map((b) => (
+              <option key={b.branch_id || b.id || b.code} value={b.branch_id || b.id || b.code}>
+                {b.name} ({b.code})
+              </option>
             ))}
           </Select>
           <div className="flex items-center gap-2 sm:ml-auto">

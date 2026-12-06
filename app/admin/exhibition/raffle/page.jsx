@@ -256,6 +256,10 @@ function SpinWheel({ pool, rotation, spinning }) {
 export default function ExhibitionRafflePage() {
   const [cycles, setCycles] = useState([])
   const [cycleId, setCycleId] = useState('')
+  // The location the draw is for. Entries come from orders placed at that
+  // branch, so a Lagos desk never sees an Abuja ticket on its wheel.
+  const [branches, setBranches] = useState([])
+  const [branchId, setBranchId] = useState('')
   const [minAmount, setMinAmount] = useState('1000000')
   const [entries, setEntries] = useState([])
   const [totals, setTotals] = useState({ members: 0, orders: 0, amount: 0, shopping_members: 0 })
@@ -299,12 +303,14 @@ export default function ExhibitionRafflePage() {
 
   const load = useCallback(async (opts = {}) => {
     const nextCycle = opts.cycleId ?? cycleId
+    const nextBranch = opts.branchId ?? branchId
     const nextMin = opts.minAmount ?? minAmount
     setLoading(true)
     setMsg(null)
     try {
       const qs = new URLSearchParams()
       if (nextCycle) qs.set('cycle_id', String(nextCycle))
+      if (nextBranch) qs.set('branch_id', String(nextBranch))
       if (String(nextMin).trim() !== '') qs.set('min_amount', String(nextMin))
       const res = await fetch(`/api/admin/exhibition/raffle?${qs}`, { cache: 'no-store' })
       const ct = res.headers.get('content-type') || ''
@@ -313,6 +319,7 @@ export default function ExhibitionRafflePage() {
       if (!res.ok || !json?.ok) throw new Error(json?.error || 'Failed to load raffle entries')
 
       setCycles(json.cycles || [])
+      setBranches(json.branches || [])
       setCycle(json.cycle || null)
       if (!nextCycle && json.cycle?.id) setCycleId(String(json.cycle.id))
       setEntries(json.entries || [])
@@ -391,7 +398,7 @@ export default function ExhibitionRafflePage() {
     } finally {
       setLoading(false)
     }
-  }, [cycleId, minAmount])
+  }, [cycleId, minAmount, branchId])
 
   useEffect(() => {
     load()
@@ -534,6 +541,7 @@ export default function ExhibitionRafflePage() {
   }
 
   const qualifyingLabel = cycle?.name || cycle?.code || 'this season'
+  const branchName = branches.find((b) => String(b.id) === String(branchId))?.name || ''
   // Who is still in the running. `entries` stays whole so the desk can see and
   // email a past winner; only the wheel is drawn from those who have not won.
   const wonById = winnerIds(draws, unsavedDraw?.winner_member_id)
@@ -601,6 +609,28 @@ export default function ExhibitionRafflePage() {
               </Select>
             </div>
             <div>
+              <label className="mb-1 block text-xs font-medium text-subtext" htmlFor="raffle-branch">
+                Location
+              </label>
+              <Select
+                id="raffle-branch"
+                value={branchId}
+                onChange={(e) => {
+                  const next = e.target.value
+                  setBranchId(next)
+                  load({ branchId: next })
+                }}
+                className="w-full sm:w-56"
+              >
+                <option value="">All locations</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name || b.code} ({b.code})
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div>
               <label className="mb-1 block text-xs font-medium text-subtext" htmlFor="raffle-min">
                 Qualifying amount
               </label>
@@ -622,6 +652,9 @@ export default function ExhibitionRafflePage() {
             </Button>
           </div>
           <p className="text-xs text-muted">
+            {branchId && branchName
+              ? `Only orders placed at ${branchName} are eligible here — switch to All locations to see the whole season. `
+              : 'Every location in the season is included — pick a location to draw for one branch at a time. '}
             Qualifying spend is the value of the goods on the member's confirmed orders this
             season — loan interest is not counted, so a loan and a savings basket of the same
             goods qualify alike. Pending, approved and cancelled orders do not count.

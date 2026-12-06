@@ -36,6 +36,9 @@ export async function GET(request) {
     const minParam = (searchParams.get('min_amount') || '').trim()
     const rawMin = minParam ? Number(minParam) : NaN
     const minAmount = Number.isFinite(rawMin) && rawMin >= 0 ? rawMin : DEFAULT_MIN
+    // One desk per location: the entries (and so the wheel) are the orders that
+    // were placed at that branch, not every branch's orders in the season.
+    const branchId = Math.trunc(Number(searchParams.get('branch_id') || 0))
 
     const supabase = createClient()
 
@@ -59,6 +62,8 @@ export async function GET(request) {
         cycles: [],
         cycle: null,
         min_amount: minAmount,
+        branches: [],
+        branch: null,
         entries: [],
         totals: { members: 0, orders: 0, amount: 0 },
       })
@@ -69,7 +74,7 @@ export async function GET(request) {
     for (let from = 0; ; from += PAGE) {
       const { data, error } = await supabase
         .from('exhibition_orders')
-        .select('id, order_id, member_id, member_name_snapshot, total_amount, status, created_at')
+        .select('id, order_id, member_id, member_name_snapshot, total_amount, status, branch_id, created_at')
         .eq('cycle_id', Number(cycle.id))
         .eq('status', 'Confirmed')
         .order('id', { ascending: true })
@@ -80,11 +85,27 @@ export async function GET(request) {
       if (chunk.length < PAGE) break
     }
 
+    // The branches that took part, for the desk's location picker. Built from
+    // every confirmed order (not the filtered set) so narrowing to one branch
+    // does not empty the picker and leave no way back.
+    const branchIdsInSeason = [...new Set(orders.map((o) => Number(o.branch_id)).filter((n) => Number.isFinite(n) && n > 0))]
+    const branchList = []
+    if (branchIdsInSeason.length) {
+      const { data: branches } = await supabase
+        .from('branches')
+        .select('id, name, code')
+        .in('id', branchIdsInSeason)
+        .order('name')
+      for (const b of branches || []) branchList.push({ id: Number(b.id), name: b.name || '', code: b.code || '' })
+    }
+    const scopedOrders = branchId > 0 ? orders.filter((o) => Number(o.branch_id) === branchId) : orders
+    const branch = branchId > 0 ? branchList.find((b) => b.id === branchId) || null : null
+
     // Goods value per order (see the header): order lines are the basket,
     // order total_amount is the basket plus loan interest. Read paged — an
     // unpaged read is silently capped at 1000 rows.
     const goodsByOrder = new Map()
-    const orderIds = orders.map((o) => Number(o.id)).filter((id) => Number.isFinite(id))
+    const orderIds = scopedOrders.map((o) => Number(o.id)).filter((id) => Number.isFinite(id))
     for (let i = 0; i < orderIds.length; i += ORDER_ID_CHUNK) {
       const chunk = orderIds.slice(i, i + ORDER_ID_CHUNK)
       const lines = []
@@ -109,7 +130,7 @@ export async function GET(request) {
     }
 
     const byMember = new Map()
-    for (const o of orders) {
+    for (const o of scopedOrders) {
       const key = String(o.member_id || '').trim().toUpperCase()
       if (!key) continue
       const cur = byMember.get(key) || {
@@ -117,9 +138,11 @@ export async function GET(request) {
         member_name: '',
         orders: 0,
         amount: 0,
+        branch_id: null,
         last_order_at: null,
       }
       cur.orders += 1
+      if (!cur.branch_id && Number(o.branch_id) > 0) cur.branch_id = Number(o.branch_id)
       cur.amount += goodsByOrder.get(Number(o.id)) ?? Number(o.total_amount || 0)
       if (!cur.member_name && o.member_name_snapshot) cur.member_name = String(o.member_name_snapshot)
       if (o.created_at && (!cur.last_order_at || o.created_at > cur.last_order_at)) cur.last_order_at = o.created_at
@@ -151,6 +174,9 @@ export async function GET(request) {
           phone: row.phone || '',
           branch_name: row.branches?.name || '',
           branch_code: row.branches?.code || '',
+          // The location the qualifying order was placed at, which is what the
+          // desk is drawing for when a location is selected.
+          order_branch_id: m.branch_id || null,
           orders: m.orders,
           amount: m.amount,
           last_order_at: m.last_order_at,
@@ -177,6 +203,8 @@ export async function GET(request) {
         ends_at: cycle.ends_at || null,
       },
       min_amount: minAmount,
+      branches: branchList,
+      branch,
       entries,
       totals: {
         members: entries.length,
