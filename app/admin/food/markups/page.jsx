@@ -42,6 +42,9 @@ export default function AdminMarkupsPage() {
   // Bulk upload states
   const [uploadFile, setUploadFile] = useState(null)
   const [uploading, setUploading] = useState(false)
+  // The template pulls in the Excel writer on the first click, which can take a
+  // few seconds. Without this the button looked dead until the file appeared.
+  const [templateBusy, setTemplateBusy] = useState(false)
   const [uploadLog, setUploadLog] = useState('')
   const [exportingExcel, setExportingExcel] = useState(false)
   const [exportingPDF, setExportingPDF] = useState(false)
@@ -544,20 +547,28 @@ export default function AdminMarkupsPage() {
     URL.revokeObjectURL(url)
   }
 
-  const downloadMarkupsTemplate = () => {
-    dlExcel(
-      'Markups_Template.xlsx',
-      [
-        {
-          branch_code: 'DUTSE',
-          cycle_id: selectedCycleId || '',
-          sku: 'RICE50KG',
-          amount: 500,
-          active: 'TRUE',
-        },
-      ],
-      'Markups'
-    ).catch(() => null)
+  const downloadMarkupsTemplate = async () => {
+    if (templateBusy) return
+    setTemplateBusy(true)
+    try {
+      await dlExcel(
+        'Markups_Template.xlsx',
+        [
+          {
+            branch_code: 'DUTSE',
+            cycle_id: selectedCycleId || '',
+            sku: 'RICE50KG',
+            amount: 500,
+            active: 'TRUE',
+          },
+        ],
+        'Markups'
+      )
+    } catch (e) {
+      setUploadLog(`Error: ${e?.message || 'Could not build the Excel template.'}`)
+    } finally {
+      setTemplateBusy(false)
+    }
   }
 
   const uploadMarkups = async () => {
@@ -773,8 +784,10 @@ export default function AdminMarkupsPage() {
               variant="secondary"
               onClick={downloadMarkupsTemplate}
               leftIcon={FileSpreadsheet}
+              loading={templateBusy}
+              disabled={templateBusy}
             >
-              Download Template
+              {templateBusy ? 'Preparing template…' : 'Download Template'}
             </Button>
             <Button
               onClick={uploadMarkups}

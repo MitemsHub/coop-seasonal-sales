@@ -72,6 +72,10 @@ export default function ProductImportModal({
   const [vendorId, setVendorId] = useState('')
   const [fileName, setFileName] = useState('')
   const [rows, setRows] = useState([])
+  // Reading a workbook downloads the reader and parses the sheet, which takes a
+  // moment on a phone. Without this the dialog only showed the file name with a
+  // dead Import button, which read as "nothing happened".
+  const [parsing, setParsing] = useState(false)
   const [busy, setBusy] = useState(false)
   // Building the workbook pulls in the Excel writer, which can take a few
   // seconds on a phone. Without this the template button looked dead.
@@ -85,6 +89,7 @@ export default function ProductImportModal({
     setVendorId('')
     setFileName('')
     setRows([])
+    setParsing(false)
     setBusy(false)
     setTemplateBusy(false)
     setError('')
@@ -121,23 +126,24 @@ export default function ProductImportModal({
       setError('That file is larger than 5 MB. Split it into smaller lists.')
       return
     }
-    const { headers, records } = await readImportFile(file)
-    if (!records.length) {
-      setError('No product rows found. Keep the header row and add at least one product.')
-      return
-    }
-    if (!NAME_KEYS.some((key) => headers.includes(key))) {
-      setError('No "name" column found. Download the template to see the expected columns.')
-      return
-    }
-    // Excel hands prices back as formatted text ("15,000"), so parse the
-    // numeric columns once here instead of letting "NGN NaN" reach the preview.
-    const numberOrBlank = (value) => {
-      const n = parseNumber(value)
-      return n === null ? '' : n
-    }
-    setRows(
-      records.map((record) => ({
+    setParsing(true)
+    try {
+      const { headers, records } = await readImportFile(file)
+      if (!records.length) {
+        setError('No product rows found. Keep the header row and add at least one product.')
+        return
+      }
+      if (!NAME_KEYS.some((key) => headers.includes(key))) {
+        setError('No "name" column found. Download the template to see the expected columns.')
+        return
+      }
+      // Excel hands prices back as formatted text ("15,000"), so parse the
+      // numeric columns once here instead of letting "NGN NaN" reach the preview.
+      const numberOrBlank = (value) => {
+        const n = parseNumber(value)
+        return n === null ? '' : n
+      }
+      const parsed = records.map((record) => ({
         name: pick(record, NAME_KEYS),
         description: pick(record, DESCRIPTION_KEYS),
         price: numberOrBlank(pick(record, PRICE_KEYS)),
@@ -145,7 +151,14 @@ export default function ProductImportModal({
         unit: pick(record, UNIT_KEYS) || 'each',
         qty: numberOrBlank(pick(record, QTY_KEYS)),
       }))
-    )
+      setRows(parsed)
+    } catch (e) {
+      setError(
+        `${file.name} could not be read (${e?.message || 'unreadable file'}). Save it as .xlsx or .csv from the template and try again.`
+      )
+    } finally {
+      setParsing(false)
+    }
   }
 
   const importRows = async () => {
@@ -199,7 +212,7 @@ export default function ProductImportModal({
             <Button variant="ghost" onClick={close} disabled={busy}>
               Cancel
             </Button>
-            <Button variant="brand" onClick={importRows} loading={busy} disabled={!rows.length}>
+            <Button variant="brand" onClick={importRows} loading={busy} disabled={!rows.length || parsing}>
               Import {rows.length ? `${rows.length} product${rows.length === 1 ? '' : 's'}` : ''}
             </Button>
           </>
@@ -298,9 +311,16 @@ export default function ProductImportModal({
           <div className="rounded-xl border border-dashed border-line bg-subtle px-4 py-6 text-center">
             <FileSpreadsheet className="mx-auto mb-2 h-7 w-7 text-muted" strokeWidth={1.6} />
             <p className="text-sm font-medium text-fg">{fileName || 'Choose an Excel file'}</p>
+            {parsing && (
+              <p role="status" aria-live="polite" className="mt-1 text-xs font-medium text-brand">
+                Reading the file…
+              </p>
+            )}
             <p className="mt-0.5 text-xs text-muted">Columns: name, description, price, discount %, unit, qty (only name and price are required). Add product photos after importing.</p>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-on-accent">
+              <label
+                className={`inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-on-accent ${parsing ? 'pointer-events-none opacity-60' : 'cursor-pointer'}`}
+              >
                 <Upload className="h-3.5 w-3.5" />
                 Choose file
                 <input type="file" accept={IMPORT_ACCEPT} className="hidden" onChange={onFile} />

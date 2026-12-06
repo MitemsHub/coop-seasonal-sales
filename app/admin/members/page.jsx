@@ -20,6 +20,9 @@ function MembersImportSection() {
   const [membersFile, setMembersFile] = useState(null)
   const [log, setLog] = useState('')
   const [loading, setLoading] = useState(false)
+  // The template pulls in the Excel writer on the first click, which can take a
+  // few seconds. Without this the button looked dead until the file appeared.
+  const [templateBusy, setTemplateBusy] = useState(false)
   const [schema, setSchema] = useState(null)
 
   // Fetch the import schema on mount — single source of truth for template columns.
@@ -53,6 +56,8 @@ function MembersImportSection() {
   }
 
   const dlTemplate = async () => {
+    if (templateBusy) return
+    setTemplateBusy(true)
     // Fetch the schema from the server (single source of truth).
     // Fall back to a hardcoded list if the endpoint is unreachable.
     let headers = ['member_id', 'full_name', 'grade', 'savings', 'loans', 'global_limit']
@@ -66,20 +71,26 @@ function MembersImportSection() {
       }
     } catch {}
 
-    const ExcelJSMod = await import('exceljs')
-    const ExcelJS = ExcelJSMod?.default ?? ExcelJSMod
-    const wb = new ExcelJS.Workbook()
-    const ws = wb.addWorksheet('Members')
-    ws.addRow(headers)
-    ws.addRow(headers.map((h) => sampleRow[h] ?? ''))
-    const buffer = await wb.xlsx.writeBuffer()
-    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'Members_Template.xlsx'
-    a.click()
-    URL.revokeObjectURL(url)
+    try {
+      const ExcelJSMod = await import('exceljs')
+      const ExcelJS = ExcelJSMod?.default ?? ExcelJSMod
+      const wb = new ExcelJS.Workbook()
+      const ws = wb.addWorksheet('Members')
+      ws.addRow(headers)
+      ws.addRow(headers.map((h) => sampleRow[h] ?? ''))
+      const buffer = await wb.xlsx.writeBuffer()
+      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'Members_Template.xlsx'
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (e) {
+      setLog(`Error: ${e?.message || 'Could not build the Excel template.'}`)
+    } finally {
+      setTemplateBusy(false)
+    }
   }
 
   return (
@@ -100,8 +111,15 @@ function MembersImportSection() {
             <Button onClick={upload} loading={loading} disabled={!membersFile} className="flex-1 sm:flex-none">
               Upload Members
             </Button>
-            <Button variant="secondary" leftIcon={FileSpreadsheet} onClick={dlTemplate} className="flex-1 sm:flex-none">
-              Download Template
+            <Button
+              variant="secondary"
+              leftIcon={FileSpreadsheet}
+              onClick={dlTemplate}
+              loading={templateBusy}
+              disabled={templateBusy}
+              className="flex-1 sm:flex-none"
+            >
+              {templateBusy ? 'Preparing template…' : 'Download Template'}
             </Button>
           </div>
         </div>

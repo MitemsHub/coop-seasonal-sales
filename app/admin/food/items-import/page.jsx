@@ -158,6 +158,9 @@ function ItemsImportContent() {
   const [pricesFile, setPricesFile] = useState(null)
   const [pricesLog, setPricesLog] = useState('')
   const [pricesBusy, setPricesBusy] = useState(false)
+  // The template pulls in the Excel writer on the first click, which can take a
+  // few seconds. Without this the button looked dead until the file appeared.
+  const [templateBusy, setTemplateBusy] = useState(false)
   const [isDemandTrackingMode, setIsDemandTrackingMode] = useState(false)
   const [loadingMode, setLoadingMode] = useState(true)
 
@@ -553,28 +556,36 @@ function ItemsImportContent() {
   }
 
   const downloadPricesTemplate = async () => {
-    const ExcelJSMod = await import('exceljs')
-    const ExcelJS = ExcelJSMod?.default ?? ExcelJSMod
-    const wb = new ExcelJS.Workbook()
-    const ws = wb.addWorksheet('Items_Prices')
-    const templateData = {
-      sku: 'RICE50KG',
-      item_name: 'Rice (50kg)',
-      unit: 'bag',
-      category: 'Food',
-      branch_code: 'DUTSE',
-      price: 49500,
+    if (templateBusy) return
+    setTemplateBusy(true)
+    try {
+      const ExcelJSMod = await import('exceljs')
+      const ExcelJS = ExcelJSMod?.default ?? ExcelJSMod
+      const wb = new ExcelJS.Workbook()
+      const ws = wb.addWorksheet('Items_Prices')
+      const templateData = {
+        sku: 'RICE50KG',
+        item_name: 'Rice (50kg)',
+        unit: 'bag',
+        category: 'Food',
+        branch_code: 'DUTSE',
+        price: 49500,
+      }
+      ws.addRow(Object.keys(templateData))
+      ws.addRow(Object.values(templateData))
+      const buffer = await wb.xlsx.writeBuffer()
+      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'Items_Prices_Template.xlsx'
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (e) {
+      setPricesLog(`Error: ${e?.message || 'Could not build the Excel template.'}`)
+    } finally {
+      setTemplateBusy(false)
     }
-    ws.addRow(Object.keys(templateData))
-    ws.addRow(Object.values(templateData))
-    const buffer = await wb.xlsx.writeBuffer()
-    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'Items_Prices_Template.xlsx'
-    a.click()
-    URL.revokeObjectURL(url)
   }
 
   /* ── Editing rows ────────────────────────────────────────────────── */
@@ -1496,10 +1507,11 @@ function ItemsImportContent() {
                 variant="secondary"
                 leftIcon={FileSpreadsheet}
                 onClick={downloadPricesTemplate}
-                disabled={loadingMode}
+                loading={templateBusy}
+                disabled={loadingMode || templateBusy}
                 className="min-w-[170px]"
               >
-                Download Excel Template
+                {templateBusy ? 'Preparing template…' : 'Download Excel Template'}
               </Button>
             </div>
             {pricesLog && (

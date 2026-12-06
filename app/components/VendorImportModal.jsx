@@ -26,16 +26,6 @@ const TEMPLATE_ROWS = [
   { name: 'Abuja Cars', email: 'abujacars@example.com', phone: '08031111111', address: 'Stand 4 - Car park' },
 ]
 
-function downloadTemplate() {
-  downloadExcelWorkbook('vendor-import-template.xlsx', [
-    {
-      name: 'Vendors',
-      headers: { name: 'Vendor name', email: 'Email', phone: 'Phone', address: 'Address' },
-      rows: TEMPLATE_ROWS,
-    },
-  ])
-}
-
 const NAME_KEYS = ['name', 'vendor', 'vendor name', 'business', 'stand name']
 const EMAIL_KEYS = ['email', 'email address', 'e-mail', 'mail']
 const PHONE_KEYS = ['phone', 'telephone', 'phone number', 'mobile', 'contact']
@@ -57,6 +47,9 @@ export default function VendorImportModal({ open, onClose, cycles = [], branches
   const [fileName, setFileName] = useState('')
   const [rows, setRows] = useState([])
   const [parsing, setParsing] = useState(false)
+  // Building the workbook pulls in the Excel writer, which can take a few
+  // seconds on a phone. Without this the template button looked dead.
+  const [templateBusy, setTemplateBusy] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
@@ -72,6 +65,7 @@ export default function VendorImportModal({ open, onClose, cycles = [], branches
     setFileName('')
     setRows([])
     setParsing(false)
+    setTemplateBusy(false)
     setBusy(false)
     setError('')
     setResult(null)
@@ -82,6 +76,25 @@ export default function VendorImportModal({ open, onClose, cycles = [], branches
   }, [open])
 
   const cycleBranches = useMemo(() => branches, [branches])
+
+  const downloadTemplate = async () => {
+    if (templateBusy) return
+    setError('')
+    setTemplateBusy(true)
+    try {
+      await downloadExcelWorkbook('vendor-import-template.xlsx', [
+        {
+          name: 'Vendors',
+          headers: { name: 'Vendor name', email: 'Email', phone: 'Phone', address: 'Address' },
+          rows: TEMPLATE_ROWS,
+        },
+      ])
+    } catch {
+      setError('Could not build the Excel template. Check your connection and try again.')
+    } finally {
+      setTemplateBusy(false)
+    }
+  }
 
   const onFile = async (event) => {
     const file = event.target.files?.[0]
@@ -416,8 +429,15 @@ export default function VendorImportModal({ open, onClose, cycles = [], branches
                 Choose file
                 <input type="file" accept={IMPORT_ACCEPT} className="hidden" onChange={onFile} />
               </label>
-              <Button variant="secondary" size="sm" leftIcon={Download} onClick={downloadTemplate}>
-                Excel template
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={Download}
+                onClick={downloadTemplate}
+                loading={templateBusy}
+                disabled={templateBusy}
+              >
+                {templateBusy ? 'Preparing template…' : 'Excel template'}
               </Button>
             </div>
           </div>
