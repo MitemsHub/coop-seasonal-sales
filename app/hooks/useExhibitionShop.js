@@ -135,27 +135,38 @@ export default function useExhibitionShop({ pageSize = 24, initialVendorId = nul
   }, [params, enabled, memberId])
 
   // ── The rail ─────────────────────────────────────────────────────
-  // Asked for once the catalogue names the pickup location (the server may
-  // have chosen the member's own branch when none was saved), then again only
-  // when the location changes.
+  // Its request goes out with the first catalogue page, from the saved pickup
+  // location, so the strip lands with the grid instead of a beat after it. The
+  // catalogue is the authority — the server picks the member's own branch when
+  // nothing is saved — so a different answer replaces the strip, once.
+  const railBranchRef = useRef('')
+  const railTicketRef = useRef(0)
   useEffect(() => {
     if (!enabled || !memberId) {
       setStandsLoading(false)
       return undefined
     }
     const code = catalog?.branch_code || branchCode
-    if (!code) return undefined
+    if (!code || railBranchRef.current === code) return undefined
+    railBranchRef.current = code
+    const ticket = ++railTicketRef.current
     const controller = new AbortController()
     setStandsLoading(true)
     fetch(`/api/exhibition/stands/rail?branch_code=${encodeURIComponent(code)}`, { signal: controller.signal })
       .then((r) => r.json())
       .then((json) => {
-        if (json?.ok) setStands(json.stands || [])
+        if (json?.ok && ticket === railTicketRef.current) setStands(json.stands || [])
       })
-      .catch(() => {})
-      .finally(() => setStandsLoading(false))
+      .catch(() => {
+        // Let the next render try this location again rather than leaving the
+        // shop without a strip for the visit.
+        if (ticket === railTicketRef.current) railBranchRef.current = ''
+      })
+      .finally(() => {
+        if (ticket === railTicketRef.current) setStandsLoading(false)
+      })
     return () => controller.abort()
-  }, [catalog?.branch_code, branchCode, enabled, memberId])
+  }, [branchCode, catalog?.branch_code, enabled, memberId])
 
   // A saved pickup location that is no longer selling must not strand the
   // shop on an empty catalogue: move to a branch that is open. No saved

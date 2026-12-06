@@ -180,10 +180,7 @@ function ExhibitionCartContent() {
           setIncludeInterestInCap(elig.cycle?.include_interest_in_cap !== false)
         }
       } catch {}
-      if (!cancelled) {
-        setLoading(false)
-        setEligibilityPending(false)
-      }
+      if (!cancelled) setEligibilityPending(false)
     })()
     return () => { cancelled = true }
   }, [memberId])

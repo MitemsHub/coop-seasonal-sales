@@ -54,16 +54,13 @@ export async function GET(req) {
       return NextResponse.json({ ok: false, error: rail.error?.message || 'Failed to load stands' }, { status: 500 })
     }
 
-    return NextResponse.json(
-      {
-        ok: true,
-        branch_code: branch.code || '',
-        branch: branch.name || branch.code || '',
-        stands: rail.stands,
-        total: rail.stands.length,
-      },
-      { headers: { 'Server-Timing': `stands;desc="${rail.source}"` } }
-    )
+    return NextResponse.json({
+      ok: true,
+      branch_code: branch.code || '',
+      branch: branch.name || branch.code || '',
+      stands: rail.stands,
+      total: rail.stands.length,
+    })
   } catch (e) {
     return NextResponse.json({ ok: false, error: e.message || 'Failed to load stands' }, { status: 500 })
   }

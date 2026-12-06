@@ -4,7 +4,7 @@ import { getVendorContext } from '../../../_session'
 import { cleanProductImages } from '@/lib/exhibitionProductImages'
 import { deleteBlockReason, orderLineBlockReason } from '@/lib/exhibitionProductDelete'
 import { STOCK_OUT_KIND } from '@/lib/stockOutAlerts'
-import { refreshVendorShelfKeys } from '@/lib/exhibitionShelfKeys'
+import { refreshVendorShelfKeysQuietly } from '@/lib/exhibitionShelfKeys'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -179,11 +179,7 @@ export async function PATCH(req, { params }) {
     // products, so a rename or a category change can move it. Recompute the
     // stand's shelves here rather than leaving the row to be fixed later.
     if (patch.name !== undefined || patch.category_id !== undefined || patch.status !== undefined) {
-      try {
-        await refreshVendorShelfKeys(supabase, ctx.vendor_id)
-      } catch (e) {
-        console.warn('[vendor-product] shelf refresh failed for stand', ctx.vendor_id, e?.message || e)
-      }
+      await refreshVendorShelfKeysQuietly(supabase, ctx.vendor_id)
     }
 
     // Putting stock back answers the sold-out alert: clear the stand's unread

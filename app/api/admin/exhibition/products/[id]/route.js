@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabaseServer'
 import { validateSession, sanitizeString } from '@/lib/validation'
 import { notifyStandFollowers } from '@/lib/notifyStandFollowers'
 import { cleanProductImages } from '@/lib/exhibitionProductImages'
-import { refreshVendorShelfKeys } from '@/lib/exhibitionShelfKeys'
+import { refreshVendorShelfKeysQuietly } from '@/lib/exhibitionShelfKeys'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -60,11 +60,7 @@ export async function PATCH(request, { params }) {
         // before the next shop read — the same write the product and import
         // routes do. A product approved into the market used to wait for the
         // shop to notice it was missing one.
-        try {
-          await refreshVendorShelfKeys(supabase, row.vendor_id)
-        } catch (e) {
-          console.warn('[approval] shelf refresh failed for stand', row.vendor_id, e?.message || e)
-        }
+        await refreshVendorShelfKeysQuietly(supabase, row.vendor_id)
 
         if (Object.keys(applied).length) {
           await supabase.from('exhibition_price_history').insert({
@@ -231,11 +227,7 @@ export async function PATCH(request, { params }) {
     // shelf is derived from the words and the stand's stock, not fixed at
     // creation.
     if (updates.name !== undefined || updates.status !== undefined) {
-      try {
-        await refreshVendorShelfKeys(supabase, data.vendor_id)
-      } catch (e) {
-        console.warn('[admin-product] shelf refresh failed for stand', data.vendor_id, e?.message || e)
-      }
+      await refreshVendorShelfKeysQuietly(supabase, data.vendor_id)
     }
 
     return NextResponse.json({
