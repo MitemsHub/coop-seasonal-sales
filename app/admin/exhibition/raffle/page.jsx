@@ -48,6 +48,8 @@ const SLICE_COLORS = ['#0d9488', '#f59e0b', '#3b82f6', '#8b5cf6', '#ef4444', '#2
 // Every ticket holder is still on it.
 const MAX_LABELLED_SLICES = 36
 const SPIN_MS = 4800
+// The desk's location survives a reload: same branch, same draw list.
+const RAFFLE_BRANCH_KEY = 'exhibitionRaffleBranch'
 
 // A prize draw should not depend on Math.random's seed. Draw indexes from the
 // platform CSPRNG with rejection sampling, so every slice — and every finalist
@@ -259,7 +261,15 @@ export default function ExhibitionRafflePage() {
   // The location the draw is for. Entries come from orders placed at that
   // branch, so a Lagos desk never sees an Abuja ticket on its wheel.
   const [branches, setBranches] = useState([])
-  const [branchId, setBranchId] = useState('')
+  // A desk draws the same location all day, so the pick is remembered between
+  // visits instead of being reselected every morning.
+  const [branchId, setBranchId] = useState(() => {
+    try {
+      return localStorage.getItem(RAFFLE_BRANCH_KEY) || ''
+    } catch {
+      return ''
+    }
+  })
   const [minAmount, setMinAmount] = useState('1000000')
   const [entries, setEntries] = useState([])
   const [totals, setTotals] = useState({ members: 0, orders: 0, amount: 0, shopping_members: 0 })
@@ -292,6 +302,12 @@ export default function ExhibitionRafflePage() {
   // input box can be edited afterwards, so a draw must record this figure (not
   // the box) or its amount would disagree with the finalists it lists.
   const [loadedMin, setLoadedMin] = useState(0)
+  // The same applies to the location: a draw belongs to the branch its entries
+  // came from, which a desk may have changed in the picker since.
+  const [loadedBranch, setLoadedBranch] = useState(0)
+  // A remembered location that the season no longer has falls back to all
+  // locations once, rather than filtering every request to nothing.
+  const branchResetRef = useRef(false)
   // The holder list is the longest thing on this page. Read a page at a time it
   // ends level with the wheel instead of running on for every ticket in the hat.
   const [ticketPage, setTicketPage] = useState(1)
@@ -320,6 +336,21 @@ export default function ExhibitionRafflePage() {
 
       setCycles(json.cycles || [])
       setBranches(json.branches || [])
+      if (
+        nextBranch &&
+        Array.isArray(json.branches) &&
+        json.branches.length &&
+        !json.branches.some((b) => String(b.id) === String(nextBranch))
+      ) {
+        try {
+          localStorage.removeItem(RAFFLE_BRANCH_KEY)
+        } catch {}
+        if (!branchResetRef.current) {
+          branchResetRef.current = true
+          setBranchId('')
+          return load({ ...opts, branchId: '' })
+        }
+      }
       setCycle(json.cycle || null)
       if (!nextCycle && json.cycle?.id) setCycleId(String(json.cycle.id))
       setEntries(json.entries || [])
@@ -328,6 +359,7 @@ export default function ExhibitionRafflePage() {
       setSearch('')
       setTotals(json.totals || { members: 0, orders: 0, amount: 0, shopping_members: 0 })
       setLoadedMin(Number(json.min_amount ?? nextMin ?? 0) || 0)
+      setLoadedBranch(Number(json.branch?.id || 0) || 0)
       // Past draws are scoped to the season the entries came from, and read
       // before the wheel is built: a member who has already won is out of the
       // running, so the wheel must not put them back in it.
@@ -366,6 +398,7 @@ export default function ExhibitionRafflePage() {
         const recovered = await postDraw({
           cycle_id: heldDraw.cycle_id,
           min_amount: heldDraw.min_amount,
+          branch_id: heldDraw.branch_id || null,
           finalists: heldDraw.finalists,
           winner_member_id: heldDraw.winner_member_id,
         })
@@ -415,6 +448,7 @@ export default function ExhibitionRafflePage() {
       const payload = {
         cycle_id: cycle.id,
         min_amount: loadedMin,
+        branch_id: loadedBranch || null,
         finalists: finalists || pool,
         winner_member_id: winnerEntry.member_id,
       }
@@ -433,7 +467,7 @@ export default function ExhibitionRafflePage() {
       setDrawNote('')
       setDraws((prev) => [result.draw, ...prev])
     },
-    [cycle?.id, loadedMin, pool]
+    [cycle?.id, loadedMin, loadedBranch, pool]
   )
 
   // Write a held draw again, using the season and amount it was spun with
@@ -444,6 +478,7 @@ export default function ExhibitionRafflePage() {
     const result = await postDraw({
       cycle_id: unsavedDraw.cycle_id,
       min_amount: unsavedDraw.min_amount,
+      branch_id: unsavedDraw.branch_id || null,
       finalists: unsavedDraw.finalists,
       winner_member_id: unsavedDraw.winner_member_id,
     })
@@ -618,6 +653,10 @@ export default function ExhibitionRafflePage() {
                 onChange={(e) => {
                   const next = e.target.value
                   setBranchId(next)
+                  try {
+                    if (next) localStorage.setItem(RAFFLE_BRANCH_KEY, next)
+                    else localStorage.removeItem(RAFFLE_BRANCH_KEY)
+                  } catch {}
                   load({ branchId: next })
                 }}
                 className="w-full sm:w-56"
@@ -939,6 +978,7 @@ export default function ExhibitionRafflePage() {
                     <TR>
                       <TH className="pl-0">Drawn</TH>
                       <TH>Season</TH>
+                      <TH>Location</TH>
                       <TH className="text-right">Qualifying</TH>
                       <TH>Wheel</TH>
                       <TH>Winner</TH>
@@ -949,6 +989,7 @@ export default function ExhibitionRafflePage() {
                       <TR key={d.id}>
                         <TD className="whitespace-nowrap pl-0 text-xs text-muted">{stamp(d.drawn_at)}</TD>
                         <TD className="text-xs text-muted">{d.cycle_name || `#${d.cycle_id}`}</TD>
+                        <TD className="text-xs text-muted">{d.branch_name || 'All locations'}</TD>
                         <TD className="text-right text-xs tabular-nums text-muted">
                           {naira(d.min_amount)}
                         </TD>

@@ -97,6 +97,8 @@ function fmtDateTime(iso) {
   }
 }
 
+const VENDORS_BRANCH_KEY = 'exhibitionVendorsBranch'
+
 const failedCountOf = (v) => Number(v.failed_login_count || 0)
 
 // A rejected passcode only matters while it is newer than the vendor's last
@@ -115,8 +117,15 @@ export default function ExhibitionVendorsPage() {
   const [branches, setBranches] = useState([])
   const [cycleFilter, setCycleFilter] = useState('')
   // More than one branch sells this season now, so the list can be read one
-  // location at a time instead of scrolling a mixed table.
-  const [branchFilter, setBranchFilter] = useState('')
+  // location at a time instead of scrolling a mixed table. The choice is
+  // remembered: a Lagos desk opens on Lagos every time.
+  const [branchFilter, setBranchFilter] = useState(() => {
+    try {
+      return localStorage.getItem(VENDORS_BRANCH_KEY) || ''
+    } catch {
+      return ''
+    }
+  })
   const [term, setTerm] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -187,6 +196,17 @@ export default function ExhibitionVendorsPage() {
     const active = cycles.find((c) => c.status === 'active')
     if (active) setCycleFilter((current) => current || String(active.id))
   }, [cycles])
+
+  // A remembered location this season no longer has would leave the table empty
+  // with no explanation, so it is dropped as soon as the real list is known.
+  useEffect(() => {
+    if (!branchFilter || !branches.length) return
+    if (branches.some((b) => String(b.id) === String(branchFilter))) return
+    setBranchFilter('')
+    try {
+      localStorage.removeItem(VENDORS_BRANCH_KEY)
+    } catch {}
+  }, [branchFilter, branches])
 
   const openCreate = () => {
     const active = cycles.find((c) => c.status === 'active')
@@ -811,7 +831,14 @@ export default function ExhibitionVendorsPage() {
           </Select>
           <Select
             value={branchFilter}
-            onChange={(e) => setBranchFilter(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value
+              setBranchFilter(next)
+              try {
+                if (next) localStorage.setItem(VENDORS_BRANCH_KEY, next)
+                else localStorage.removeItem(VENDORS_BRANCH_KEY)
+              } catch {}
+            }}
             className="sm:w-56"
             aria-label="Filter by location"
           >

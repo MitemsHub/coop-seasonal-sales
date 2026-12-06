@@ -77,6 +77,9 @@ export async function POST(request) {
     const rawMin = Number(body?.min_amount)
     const minAmount = Number.isFinite(rawMin) && rawMin >= 0 ? rawMin : 0
     const winnerId = cleanMemberId(body?.winner_member_id)
+    // The location the desk drew for. 0 means the season-wide "All locations"
+    // view, which is recorded as no branch rather than a guessed one.
+    const branchId = Math.trunc(Number(body?.branch_id || 0))
 
     if (!cycleId) return NextResponse.json({ ok: false, error: 'cycle_id is required' }, { status: 400 })
     if (!winnerId) return NextResponse.json({ ok: false, error: 'winner_member_id is required' }, { status: 400 })
@@ -145,22 +148,35 @@ export async function POST(request) {
     const claims = session.claims || {}
     const drawnBy = String(claims.username || claims.name || claims.sub || claims.member_id || 'admin').slice(0, 120)
 
-    const { data, error } = await supabase
-      .from('exhibition_raffle_draws')
-      .insert({
-        cycle_id: cycleId,
-        cycle_name: String(cycle.name || cycle.code || ''),
-        min_amount: minAmount,
-        finalist_count: finalists.length,
-        finalists,
-        winner_member_id: winner.member_id,
-        winner_name: winner.member_name,
-        winner_amount: winner.amount,
-        winner_orders: winner.orders,
-        drawn_by: drawnBy,
-      })
-      .select()
-      .single()
+    // The name is resolved here, from the branch the desk selected, so the row
+    // keeps what the hall was told even if the branch is renamed later.
+    let branchName = ''
+    if (branchId > 0) {
+      const { data: branch } = await supabase.from('branches').select('name, code').eq('id', branchId).maybeSingle()
+      if (branch) branchName = String(branch.name || branch.code || '')
+    }
+
+    const record = {
+      cycle_id: cycleId,
+      cycle_name: String(cycle.name || cycle.code || ''),
+      min_amount: minAmount,
+      finalist_count: finalists.length,
+      finalists,
+      winner_member_id: winner.member_id,
+      winner_name: winner.member_name,
+      winner_amount: winner.amount,
+      winner_orders: winner.orders,
+      drawn_by: drawnBy,
+    }
+    const recordWithBranch = { ...record, branch_id: branchId > 0 ? branchId : null, branch_name: branchName }
+
+    let { data, error } = await supabase.from('exhibition_raffle_draws').insert(recordWithBranch).select().single()
+    // A deployment that has not run the branch migration still records the
+    // draw — losing a winner's row to a missing optional column would be worse
+    // than a draw that does not name its location.
+    if (error && (String(error.code || '') === '42703' || /branch_(id|name)/i.test(String(error.message || '')))) {
+      ;({ data, error } = await supabase.from('exhibition_raffle_draws').insert(record).select().single())
+    }
 
     if (error) {
       if (isMissingTable(error)) {
