@@ -89,6 +89,20 @@ function ChartSkeleton() {
   )
 }
 
+/* Split a ranked list into its best and worst performers. With 20 or more rows
+   that is the familiar top 10 / bottom 10; with fewer, capping both ends at 10
+   repeats the same names on both charts (Lagos has 8 vendors with orders, so
+   "bottom 10" was just "top 10" upside down). Below that size the list is cut
+   in half instead — 4 and 4 out of 8 — so every row appears exactly once. */
+function rankTopBottom(rows, limit = 10) {
+  const topCount = Math.min(limit, Math.ceil(rows.length / 2))
+  const bottomCount = Math.min(limit, Math.floor(rows.length / 2))
+  return {
+    top: rows.slice(0, topCount),
+    bottom: bottomCount > 0 ? rows.slice(-bottomCount).reverse() : [],
+  }
+}
+
 /* ═══════════════════════════════════════════════════════════════════
    Module switcher — segmented pills, URL-driven
    ═══════════════════════════════════════════════════════════════════ */
@@ -154,8 +168,7 @@ function FoodDashboard({ loading, data }) {
       }
     })
     .sort((a, b) => b.value - a.value)
-  const topBranches = branchVolumes.slice(0, 10)
-  const bottomBranches = [...branchVolumes].reverse().slice(0, 10)
+  const { top: topBranches, bottom: bottomBranches } = rankTopBottom(branchVolumes)
 
   const lifecycleData = [
     { label: 'Pending', value: Number(totals.totalPending || 0) },
@@ -224,7 +237,7 @@ function FoodDashboard({ loading, data }) {
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <Card.Header>
-            <Card.Title>Top 10 branches</Card.Title>
+            <Card.Title>{loading ? 'Top branches' : `Top ${topBranches.length} branches`}</Card.Title>
             <Card.Description>Highest order value this cycle.</Card.Description>
           </Card.Header>
           <Card.Body>
@@ -238,21 +251,21 @@ function FoodDashboard({ loading, data }) {
           </Card.Body>
         </Card>
 
-        <Card>
-          <Card.Header>
-            <Card.Title>Bottom 10 branches</Card.Title>
-            <Card.Description>Lowest order value this cycle.</Card.Description>
-          </Card.Header>
-          <Card.Body>
-            {loading ? (
-              <ChartSkeleton />
-            ) : bottomBranches.length === 0 ? (
-              <ChartEmpty />
-            ) : (
-              <HorizontalBarChart data={bottomBranches} formatValue={naira} color="var(--chart-4)" />
-            )}
-          </Card.Body>
-        </Card>
+        {(loading || bottomBranches.length > 0) && (
+          <Card>
+            <Card.Header>
+              <Card.Title>{loading ? 'Bottom branches' : `Bottom ${bottomBranches.length} branches`}</Card.Title>
+              <Card.Description>Lowest order value this cycle.</Card.Description>
+            </Card.Header>
+            <Card.Body>
+              {loading ? (
+                <ChartSkeleton />
+              ) : (
+                <HorizontalBarChart data={bottomBranches} formatValue={naira} color="var(--chart-4)" />
+              )}
+            </Card.Body>
+          </Card>
+        )}
       </div>
 
       {/* Recent pending orders */}
@@ -343,8 +356,7 @@ function RamDashboard({ loading, data }) {
   const locVolumes = byLocation
     .map((l) => ({ label: l.key || '—', value: Number(l.amount || 0) }))
     .sort((a, b) => b.value - a.value)
-  const topLocations = locVolumes.slice(0, 10)
-  const bottomLocations = [...locVolumes].reverse().slice(0, 10)
+  const { top: topLocations, bottom: bottomLocations } = rankTopBottom(locVolumes)
 
   // Keep a stable pipeline order for the lifecycle line.
   const STATUS_ORDER = ['Pending', 'Approved', 'Delivered', 'Cancelled']
@@ -418,7 +430,7 @@ function RamDashboard({ loading, data }) {
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <Card.Header>
-            <Card.Title>Top 10 delivery locations</Card.Title>
+            <Card.Title>{loading ? 'Top delivery locations' : `Top ${topLocations.length} delivery locations`}</Card.Title>
             <Card.Description>Highest order value this cycle.</Card.Description>
           </Card.Header>
           <Card.Body>
@@ -432,21 +444,21 @@ function RamDashboard({ loading, data }) {
           </Card.Body>
         </Card>
 
-        <Card>
-          <Card.Header>
-            <Card.Title>Bottom 10 delivery locations</Card.Title>
-            <Card.Description>Lowest order value this cycle.</Card.Description>
-          </Card.Header>
-          <Card.Body>
-            {loading ? (
-              <ChartSkeleton />
-            ) : bottomLocations.length === 0 ? (
-              <ChartEmpty />
-            ) : (
-              <HorizontalBarChart data={bottomLocations} formatValue={naira} color="var(--chart-4)" />
-            )}
-          </Card.Body>
-        </Card>
+        {(loading || bottomLocations.length > 0) && (
+          <Card>
+            <Card.Header>
+              <Card.Title>{loading ? 'Bottom delivery locations' : `Bottom ${bottomLocations.length} delivery locations`}</Card.Title>
+              <Card.Description>Lowest order value this cycle.</Card.Description>
+            </Card.Header>
+            <Card.Body>
+              {loading ? (
+                <ChartSkeleton />
+              ) : (
+                <HorizontalBarChart data={bottomLocations} formatValue={naira} color="var(--chart-4)" />
+              )}
+            </Card.Body>
+          </Card>
+        )}
       </div>
     </>
   )
@@ -467,8 +479,7 @@ function ExhibitionDashboard({ loading, data }) {
   const vendorsByValue = (summary.vendors_by_value || [])
     .map((v) => ({ label: v.vendor_name || `Vendor #${v.vendor_id}`, value: Number(v.value || 0) }))
     .sort((a, b) => b.value - a.value)
-  const topVendors = vendorsByValue.slice(0, 10)
-  const bottomVendors = [...vendorsByValue].reverse().slice(0, 10)
+  const { top: topVendors, bottom: bottomVendors } = rankTopBottom(vendorsByValue)
 
   const statusChartData = ['Pending', 'Approved', 'Confirmed', 'Cancelled']
     .filter((k) => Number(byStatus[k] || 0) > 0)
@@ -555,7 +566,7 @@ function ExhibitionDashboard({ loading, data }) {
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <Card.Header>
-            <Card.Title>Top 10 vendors</Card.Title>
+            <Card.Title>{loading ? 'Top vendors' : `Top ${topVendors.length} vendors`}</Card.Title>
             <Card.Description>Highest order value this cycle.</Card.Description>
           </Card.Header>
           <Card.Body>
@@ -569,21 +580,21 @@ function ExhibitionDashboard({ loading, data }) {
           </Card.Body>
         </Card>
 
-        <Card>
-          <Card.Header>
-            <Card.Title>Bottom 10 vendors</Card.Title>
-            <Card.Description>Lowest order value this cycle.</Card.Description>
-          </Card.Header>
-          <Card.Body>
-            {loading ? (
-              <ChartSkeleton />
-            ) : bottomVendors.length === 0 ? (
-              <ChartEmpty />
-            ) : (
-              <HorizontalBarChart data={bottomVendors} formatValue={naira} color="var(--chart-4)" />
-            )}
-          </Card.Body>
-        </Card>
+        {(loading || bottomVendors.length > 0) && (
+          <Card>
+            <Card.Header>
+              <Card.Title>{loading ? 'Bottom vendors' : `Bottom ${bottomVendors.length} vendors`}</Card.Title>
+              <Card.Description>Lowest order value this cycle.</Card.Description>
+            </Card.Header>
+            <Card.Body>
+              {loading ? (
+                <ChartSkeleton />
+              ) : (
+                <HorizontalBarChart data={bottomVendors} formatValue={naira} color="var(--chart-4)" />
+              )}
+            </Card.Body>
+          </Card>
+        )}
       </div>
 
       {/* Recent orders */}
