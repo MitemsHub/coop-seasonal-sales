@@ -6,7 +6,7 @@
 // quantities, status, and archive (delete is blocked for
 // products on orders — archive instead).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ImageOff, Plus, RefreshCw, Search, Store, Upload } from 'lucide-react'
+import { Copy, ImageOff, Plus, RefreshCw, Search, Store, Upload } from 'lucide-react'
 import ProtectedRoute from '../../../components/ProtectedRoute'
 import Button from '../../../components/ui/Button'
 import Badge from '../../../components/ui/Badge'
@@ -81,6 +81,14 @@ export default function ExhibitionProductsPage() {
   const [msg, setMsg] = useState(null)
   const [modal, setModal] = useState(null) // 'create' | product object (edit)
   const [importOpen, setImportOpen] = useState(false)
+  // "Duplicate to another location" — copies listings onto a stand in another
+  // season/branch instead of importing the same catalogue twice.
+  const [dupOpen, setDupOpen] = useState(false)
+  const [dupCycle, setDupCycle] = useState('')
+  const [dupBranch, setDupBranch] = useState('')
+  const [dupVendor, setDupVendor] = useState('')
+  const [dupImages, setDupImages] = useState(true)
+  const [dupProgress, setDupProgress] = useState(null)
   const [imageKey, setImageKey] = useState('') // unique storage key for a new product's photos
   const [form, setForm] = useState({})
   const [categories, setCategories] = useState([])
@@ -732,6 +740,108 @@ export default function ExhibitionProductsPage() {
     }
   }
 
+  // ── Duplicate to another location ───────────────────────────────────────
+  // Ticked rows win, so one product (or one vendor's shelf) can be copied; with
+  // nothing ticked the whole filter is copied, which is the Abuja → Lagos case.
+  const dupSource = useMemo(
+    () => (selected.size ? products.filter((p) => selected.has(p.id)) : products),
+    [products, selected]
+  )
+  // The target stand lives in its own season and branch, so the picker walks
+  // season → location → stand over the vendors already loaded for the filters.
+  const dupCycleVendors = useMemo(
+    () => vendors.filter((v) => String(v.cycle_id) === String(dupCycle)),
+    [vendors, dupCycle]
+  )
+  const dupBranches = useMemo(() => {
+    const map = new Map()
+    for (const v of dupCycleVendors) {
+      const id = Number(v.branch_id)
+      if (!Number.isFinite(id) || id <= 0 || map.has(id)) continue
+      map.set(id, v.branch_name || `Branch ${id}`)
+    }
+    return [...map]
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }, [dupCycleVendors])
+  const dupVendorOptions = useMemo(
+    () => dupCycleVendors.filter((v) => !dupBranch || String(v.branch_id) === String(dupBranch)),
+    [dupCycleVendors, dupBranch]
+  )
+
+  const openDuplicate = () => {
+    const active = cycles.find((c) => c.status === 'active')
+    setDupCycle(cycleFilter || String(active?.id || ''))
+    setDupBranch('')
+    setDupVendor('')
+    setDupImages(true)
+    setDupOpen(true)
+  }
+
+  const runDuplicate = async () => {
+    const target = vendors.find((v) => String(v.id) === String(dupVendor))
+    if (!target || !dupSource.length) return
+    const ids = dupSource.map((p) => Number(p.id))
+    setBusy(true)
+    setMsg(null)
+    setDupProgress({ done: 0, total: ids.length })
+    let created = 0
+    const skipped = []
+    let failure = ''
+    try {
+      // The route takes at most 200 ids per call, so a whole filter is copied in
+      // consecutive batches rather than silently stopping at the first 200.
+      for (let i = 0; i < ids.length; i += 200) {
+        const res = await fetch('/api/admin/exhibition/products/duplicate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ids: ids.slice(i, i + 200),
+            cycle_id: Number(dupCycle),
+            vendor_id: Number(dupVendor),
+            copy_images: dupImages,
+          }),
+        })
+        const json = await res.json().catch(() => ({}))
+        if (!res.ok || !json.ok) {
+          failure = json.error || 'Could not copy the products'
+          break
+        }
+        created += Number(json.created || 0)
+        skipped.push(...(json.skipped || []))
+        for (const row of json.failed || []) failure = failure || row.error || 'Some products could not be copied'
+        setDupProgress({ done: Math.min(i + 200, ids.length), total: ids.length })
+      }
+    } catch (e) {
+      failure = e.message || 'Could not copy the products'
+    } finally {
+      const alreadyThere = skipped.filter((s) => s.reason === 'Already on this stand').length
+      const otherSkips = skipped.length - alreadyThere
+      const notes = [
+        alreadyThere ? `${alreadyThere} already on that stand` : '',
+        otherSkips ? `${otherSkips} skipped` : '',
+        failure ? `last error: ${failure}` : '',
+      ].filter(Boolean)
+      setDupOpen(false)
+      await load({ keepMessage: true })
+      if (created > 0 && !failure) {
+        setMsg({
+          type: 'success',
+          text: `${created} product(s) copied onto ${target.name}${notes.length ? ` — ${notes.join(', ')}` : ''}.`,
+        })
+      } else if (created > 0) {
+        setMsg({ type: 'error', text: `${created} product(s) copied onto ${target.name}, but not all — ${notes.join(', ')}.` })
+      } else {
+        setMsg({
+          type: 'error',
+          text: `Nothing was copied${notes.length ? ` — ${notes.join(', ')}` : ''}.`,
+        })
+      }
+      setBusy(false)
+      setDupProgress(null)
+    }
+  }
+
   // One compact action control per row, mirroring the Food Distribution order
   // desk. Native selects stay usable on phones and never clip inside a table.
   const productActionSelect = (p, className = '') => (
@@ -1300,6 +1410,126 @@ export default function ExhibitionProductsPage() {
             </div>
           )}
         </Card>
+
+        {/* Copy a catalogue onto another stand — the same products an Abuja
+            vendor sells at the Lagos exhibition, without a second import. */}
+        <Card className="mt-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-fg">Duplicate products to another location</h2>
+              <p className="mt-0.5 text-chips text-muted">
+                Copies the ticked products — or this whole filter when nothing is ticked — onto a stand in another
+                season or branch. Each copy becomes its own product with a new SKU; photos are reused rather than
+                uploaded again, and anything that stand already sells is skipped.
+              </p>
+              <p className="mt-1.5 text-sm font-medium text-fg">
+                {loading && !products.length
+                  ? 'Loading the catalogue…'
+                  : !dupSource.length
+                    ? 'No products to copy in this view.'
+                    : selected.size
+                      ? `Using the ${selected.size.toLocaleString()} ticked product(s).`
+                      : `Using all ${products.length.toLocaleString()} product(s) in this filter.`}
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              leftIcon={Copy}
+              onClick={openDuplicate}
+              disabled={!dupSource.length || busy}
+              className="h-10 shrink-0 justify-center sm:h-8"
+            >
+              Duplicate
+            </Button>
+          </div>
+        </Card>
+
+        <DraggableModal open={dupOpen} onClose={() => setDupOpen(false)} title="Duplicate products to another location">
+          <div className="space-y-4">
+            <div className="rounded-lg bg-subtle px-3 py-2 text-xs text-muted">
+              {dupSource.length.toLocaleString()} product(s) from {selected.size ? 'the selection' : 'the current filter'} will be
+              copied. The originals stay exactly as they are — nothing on the new stand is linked to them.
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="dup-cycle">Season</Label>
+                <Select
+                  id="dup-cycle"
+                  value={dupCycle}
+                  onChange={(e) => {
+                    setDupCycle(e.target.value)
+                    setDupBranch('')
+                    setDupVendor('')
+                  }}
+                  className="w-full"
+                >
+                  <option value="">Select season</option>
+                  {cycles.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name} ({c.code})</option>
+                  ))}
+                </Select>
+              </div>
+              <div>
+                <Label htmlFor="dup-branch">Location</Label>
+                <Select
+                  id="dup-branch"
+                  value={dupBranch}
+                  onChange={(e) => {
+                    setDupBranch(e.target.value)
+                    setDupVendor('')
+                  }}
+                  className="w-full"
+                >
+                  <option value="">All locations</option>
+                  {dupBranches.map((b) => (
+                    <option key={b.id} value={b.id}>{b.name}</option>
+                  ))}
+                </Select>
+              </div>
+              <div className="sm:col-span-2">
+                <Label htmlFor="dup-vendor">Stand to copy onto</Label>
+                <Select id="dup-vendor" value={dupVendor} onChange={(e) => setDupVendor(e.target.value)} className="w-full">
+                  <option value="">Select stand</option>
+                  {dupVendorOptions.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}{v.branch_name ? ` — ${v.branch_name}` : ''}
+                    </option>
+                  ))}
+                </Select>
+                {dupCycle && !dupVendorOptions.length && (
+                  <p className="mt-1 text-chips text-muted">
+                    No stand in this season/location yet — create one from Exhibition → Vendors first.
+                  </p>
+                )}
+              </div>
+            </div>
+            <label className="flex items-start gap-2 rounded-lg border border-line px-3 py-2.5 text-sm">
+              <input
+                type="checkbox"
+                checked={dupImages}
+                onChange={(e) => setDupImages(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-line accent-brand"
+              />
+              <span>
+                <span className="font-medium text-fg">Copy the photos too</span>
+                <span className="block text-chips text-muted">
+                  Both stands point at the same photo files, so nothing is uploaded twice.
+                </span>
+              </span>
+            </label>
+            {dupProgress && (
+              <p role="status" aria-live="polite" className="text-xs font-semibold tabular-nums text-brand">
+                Copying {dupProgress.done.toLocaleString()}/{dupProgress.total.toLocaleString()}…
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="secondary" onClick={() => setDupOpen(false)}>Cancel</Button>
+              <Button loading={busy} onClick={runDuplicate} disabled={!dupVendor || !dupSource.length || !dupCycle}>
+                Duplicate {dupSource.length.toLocaleString()} product(s)
+              </Button>
+            </div>
+          </div>
+        </DraggableModal>
 
         <DraggableModal open={!!modal} onClose={() => setModal(null)} title={modal === 'create' ? 'New exhibition product' : 'Edit product'}>
           <div className="space-y-4">

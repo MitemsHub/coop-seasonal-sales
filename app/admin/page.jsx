@@ -29,6 +29,7 @@ import Button from '../components/ui/Button'
 import { Table, THead, TBody, TR, TH, TD } from '../components/ui/Table'
 import Skeleton from '../components/ui/Skeleton'
 import CycleSelector from '../components/ui/CycleSelector'
+import Select from '../components/ui/Select'
 import { BarChart, LineChart, HorizontalBarChart, ChartEmpty } from '../components/ui/Charts'
 
 const naira = (v) =>
@@ -663,6 +664,10 @@ export default function AdminDashboard() {
   const [foodCycleId, setFoodCycleId] = useState(null)
   const [ramCycleId, setRamCycleId] = useState(null)
   const [exhibitionCycleId, setExhibitionCycleId] = useState(null)
+  // Location scope for the exhibition dashboard. The module now trades in more
+  // than one branch, so the desk can look at a single location beside the
+  // cycle; null means every location of the season.
+  const [exhibitionBranchId, setExhibitionBranchId] = useState(null)
 
   // Whether initial cycle lists have loaded (to avoid flicker)
   const [cycleListsLoaded, setCycleListsLoaded] = useState(false)
@@ -746,9 +751,12 @@ export default function AdminDashboard() {
         ])
         ram = ramSettled.status === 'fulfilled' ? await json(ramSettled) : null
       } else {
-        const cycleParam = exhibitionCycleId ? `?cycle_id=${exhibitionCycleId}` : ''
+        const params = new URLSearchParams()
+        if (exhibitionCycleId) params.set('cycle_id', String(exhibitionCycleId))
+        if (exhibitionBranchId) params.set('branch_id', String(exhibitionBranchId))
+        const query = params.toString() ? `?${params}` : ''
         const [exhSettled] = await Promise.allSettled([
-          fetch(`/api/admin/exhibition/summary${cycleParam}`, { cache: 'no-store' }),
+          fetch(`/api/admin/exhibition/summary${query}`, { cache: 'no-store' }),
         ])
         exhibition = exhSettled.status === 'fulfilled' ? await json(exhSettled) : null
       }
@@ -765,7 +773,7 @@ export default function AdminDashboard() {
     } finally {
       setLoading(false)
     }
-  }, [module, cycleListsLoaded, foodCycleId, ramCycleId, exhibitionCycleId, json])
+  }, [module, cycleListsLoaded, foodCycleId, ramCycleId, exhibitionCycleId, exhibitionBranchId, json])
 
   useEffect(() => {
     loadModuleData()
@@ -779,6 +787,9 @@ export default function AdminDashboard() {
   const activeCycles = module === 'food' ? foodCycles : module === 'ram' ? ramCycles : exhibitionCycles
   const activeCycleId = module === 'food' ? foodCycleId : module === 'ram' ? ramCycleId : exhibitionCycleId
   const setActiveCycleId = module === 'food' ? setFoodCycleId : module === 'ram' ? setRamCycleId : setExhibitionCycleId
+  // Locations offered beside the cycle selector — every branch with a stand in
+  // the season, so picking one never leaves an empty picker.
+  const exhibitionLocations = module === 'exhibition' ? (data?.exhibition?.summary?.locations || []) : []
 
   return (
     <div className="p-4 sm:p-6 lg:p-8">
@@ -807,15 +818,37 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {/* Cycle selector — sits under the module tabs */}
+      {/* Cycle selector — sits under the module tabs. The exhibition also takes
+          a location, since one season now trades in several branches. */}
       {activeCycles.length > 0 && (
-        <div className="mb-6">
+        <div className="mb-6 flex flex-wrap items-center gap-3">
           <CycleSelector
             cycles={activeCycles}
             value={activeCycleId}
-            onChange={setActiveCycleId}
+            onChange={(id) => {
+              // A location belongs to the season it was chosen in; carrying it
+              // into another one would show an empty dashboard for no reason.
+              if (module === 'exhibition') setExhibitionBranchId(null)
+              setActiveCycleId(id)
+            }}
             label={module === 'food' ? 'Food Cycle' : module === 'ram' ? 'Ram Cycle' : 'Exhibition Cycle'}
           />
+          {module === 'exhibition' && exhibitionLocations.length > 1 && (
+            <div className="flex items-center gap-2">
+              <span className="whitespace-nowrap text-xs font-medium text-muted">Location:</span>
+              <Select
+                aria-label="Exhibition location"
+                value={exhibitionBranchId ?? ''}
+                onChange={(e) => setExhibitionBranchId(e.target.value ? Number(e.target.value) : null)}
+                className="min-w-[180px] max-w-[280px]"
+              >
+                <option value="">All locations</option>
+                {exhibitionLocations.map((loc) => (
+                  <option key={loc.id} value={loc.id}>{loc.name}</option>
+                ))}
+              </Select>
+            </div>
+          )}
         </div>
       )}
 

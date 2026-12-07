@@ -54,7 +54,10 @@ export async function GET(request) {
       supabase
         .from('exhibition_cycles')
         .select('id, name, code, status, vendor_deduction_rate_pct, loan_interest_rate_pct, created_at, starts_at, ends_at, branch_id'),
-      supabase.from('exhibition_vendors').select('id, name'),
+      // branch_id and cycle_id are here for the dashboard's location filter:
+      // a season now trades in several branches, and the desk needs to look at
+      // one of them without the other locations' stands and orders mixed in.
+      supabase.from('exhibition_vendors').select('id, name, cycle_id, branch_id, branches:branch_id(name, code)'),
       selectAll(() =>
         supabase
           .from('exhibition_orders')
@@ -80,6 +83,9 @@ export async function GET(request) {
     const requestedCycleId = searchParams.get('cycle_id')
       ? Number(searchParams.get('cycle_id'))
       : null
+    // Optional location scope. Unset means every branch of the season, which is
+    // what the dashboard showed before branches were a choice.
+    const requestedBranchId = Number(searchParams.get('branch_id') || 0) || null
 
     const activeCycles = cycles.filter((c) => c.status === 'active')
     // The most recently created active season — drives the "closes on"
@@ -92,7 +98,26 @@ export async function GET(request) {
     const targetCycleIds = requestedCycleId
       ? new Set([requestedCycleId])
       : new Set(activeCycles.map((c) => Number(c.id)))
-    const activeOrders = orders.filter((o) => targetCycleIds.has(Number(o.cycle_id)))
+    const cycleOrders = orders.filter((o) => targetCycleIds.has(Number(o.cycle_id)))
+    const activeOrders = requestedBranchId
+      ? cycleOrders.filter((o) => Number(o.branch_id) === requestedBranchId)
+      : cycleOrders
+    // Stands in scope. Without a location this is every stand in the module,
+    // the figure the card has always reported.
+    const scopedVendors = requestedBranchId
+      ? vendors.filter((v) => Number(v.branch_id) === requestedBranchId)
+      : vendors
+    // Every location that has a stand this season, so narrowing to one branch
+    // never empties the picker with no way back. Read from the season's stands
+    // rather than the filtered rows above, for the same reason.
+    const locationMap = new Map()
+    for (const v of vendors) {
+      if (requestedCycleId && Number(v.cycle_id) !== requestedCycleId) continue
+      const id = Number(v.branch_id)
+      if (!id || locationMap.has(id)) continue
+      locationMap.set(id, { id, name: v.branches?.name || `Branch ${id}`, code: v.branches?.code || '' })
+    }
+    const locations = [...locationMap.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)))
     // Everything money-shaped in this report (totals, payment split, status
     // table, vendor ranking) leaves cancelled orders out; the order COUNTS the
     // dashboard cards show must use the same set, or the dashboard's "Orders"
@@ -147,7 +172,7 @@ export async function GET(request) {
       const linesRes = await selectAll(() =>
         supabase
           .from('exhibition_order_lines')
-          .select('order_id, vendor_id, amount, orders:order_id(cycle_id, status)')
+          .select('order_id, vendor_id, amount, orders:order_id(cycle_id, status, branch_id)')
           .in('orders.cycle_id', Array.from(targetCycleIds))
           .neq('orders.status', 'Cancelled')
       )
@@ -160,6 +185,9 @@ export async function GET(request) {
       for (const l of linesRes.data || []) {
         const cid = Number(l.orders?.cycle_id)
         if (!targetCycleIds.has(cid)) continue
+        // A vendor's line counts only for the location in scope; the stand may
+        // trade in several seasons and the desk asked about this one branch.
+        if (requestedBranchId && Number(l.orders?.branch_id) !== requestedBranchId) continue
         const vid = Number(l.vendor_id)
         acc.set(vid, (acc.get(vid) || 0) + Number(l.amount || 0))
       }
@@ -295,13 +323,13 @@ export async function GET(request) {
     // By delivery branch (from orders)
     const branchNameMap = new Map()
     if (targetCycleIds.size) {
-      const { data: branchOrders } = await selectAll(() =>
-        supabase
-          .from('exhibition_orders')
-          .select('branch_id, total_amount, status, branches:branch_id(name)')
-          .in('cycle_id', Array.from(targetCycleIds))
-          .neq('status', 'Cancelled')
-      )
+      let branchQuery = supabase
+        .from('exhibition_orders')
+        .select('branch_id, total_amount, status, branches:branch_id(name)')
+        .in('cycle_id', Array.from(targetCycleIds))
+        .neq('status', 'Cancelled')
+      if (requestedBranchId) branchQuery = branchQuery.eq('branch_id', requestedBranchId)
+      const { data: branchOrders } = await selectAll(() => branchQuery)
       for (const o of branchOrders || []) {
         const bId = Number(o.branch_id)
         if (!branchNameMap.has(bId)) branchNameMap.set(bId, o.branches?.name || `Branch ${bId}`)
@@ -329,8 +357,16 @@ export async function GET(request) {
               loan_interest_rate_pct: activeCycle.loan_interest_rate_pct ?? 13,
             }
           : null,
-        branches: new Set(orders.map((o) => Number(o.branch_id)).filter(Boolean)).size,
-        vendors: vendors.length,
+        // Locations in scope: the stands' branches plus where orders delivered,
+        // so a new location with a stand but no orders yet still reads as one.
+        branches: new Set([
+          ...activeOrders.map((o) => Number(o.branch_id)),
+          ...scopedVendors.map((v) => Number(v.branch_id)),
+        ].filter(Boolean)).size,
+        vendors: scopedVendors.length,
+        // Locations the picker beside the cycle selector offers.
+        locations,
+        branch_id: requestedBranchId,
         orders: notCancelled.length,
         all_orders: activeOrders.length,
         byStatus,
