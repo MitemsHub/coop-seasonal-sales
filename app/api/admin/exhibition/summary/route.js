@@ -80,9 +80,7 @@ export async function GET(request) {
     // instead of all active cycles. This lets the admin dashboard show
     // historical data for any past cycle.
     const { searchParams } = new URL(request.url)
-    const requestedCycleId = searchParams.get('cycle_id')
-      ? Number(searchParams.get('cycle_id'))
-      : null
+    const requestedCycleId = Math.trunc(Number(searchParams.get('cycle_id') || 0)) || null
     // Optional location scope. Unset means every branch of the season, which is
     // what the dashboard showed before branches were a choice.
     const requestedBranchId = Number(searchParams.get('branch_id') || 0) || null
@@ -179,8 +177,7 @@ export async function GET(request) {
       if (linesRes.error) {
         console.warn('[exhibition-summary] order lines read failed:', linesRes.error.message)
       }
-      const vendorRows = vendorsRes?.data || []
-      const vendorName = new Map(vendorRows.map((v) => [Number(v.id), v.name || '']))
+      const vendorName = new Map(vendors.map((v) => [Number(v.id), v.name || '']))
       const acc = new Map()
       for (const l of linesRes.data || []) {
         const cid = Number(l.orders?.cycle_id)
@@ -366,7 +363,6 @@ export async function GET(request) {
         vendors: scopedVendors.length,
         // Locations the picker beside the cycle selector offers.
         locations,
-        branch_id: requestedBranchId,
         orders: notCancelled.length,
         all_orders: activeOrders.length,
         byStatus,

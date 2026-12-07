@@ -207,7 +207,7 @@ describe('POST /api/admin/exhibition/products/duplicate', () => {
 
     // The target stand's shelves are recomputed once, for the whole stand.
     expect(refreshVendorShelfKeysQuietly).toHaveBeenCalledTimes(1)
-    expect(refreshVendorShelfKeysQuietly).toHaveBeenCalledWith(expect.anything(), TARGET.id, expect.anything())
+    expect(refreshVendorShelfKeysQuietly).toHaveBeenCalledWith(expect.anything(), TARGET.id)
   })
 
   it('skips a product the target stand already sells, by name, and copies the rest', async () => {
@@ -228,6 +228,21 @@ describe('POST /api/admin/exhibition/products/duplicate', () => {
     const rows = rowsWritten(inserts)
     expect(rows).toHaveLength(1)
     expect(rows[0].name).toBe('Beaded bag')
+  })
+
+  it('reports a ticked product that no longer exists instead of dropping it', async () => {
+    const { client, inserts } = mockDb({ sources: [ANKARA] })
+    createClient.mockReturnValue(client)
+
+    const res = await POST(request({ ids: [ANKARA.id, 999], cycle_id: SOURCE_CYCLE, vendor_id: TARGET.id }))
+    const body = await res.json()
+
+    // The missing id is a skip with a reason, so the desk is never told a copy
+    // happened for a product that is gone.
+    expect(res.status).toBe(200)
+    expect(body.created).toBe(1)
+    expect(body.skipped).toEqual([{ name: 'Product #999', reason: 'No longer exists' }])
+    expect(rowsWritten(inserts)).toHaveLength(1)
   })
 
   it('never copies an archived listing, and writes nothing when that is all there is', async () => {

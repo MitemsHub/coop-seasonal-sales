@@ -62,6 +62,29 @@ const priceChange = (p) =>
 const discountChange = (p) =>
   p.pending_discount_pct != null && Number(p.pending_discount_pct) !== Number(p.discount_pct || 0)
 
+// One line that says exactly what landed: copies made, what the stand already
+// sold, what was skipped or failed, and why a run stopped early. The desk reads
+// this instead of the raw response, so a partial copy never looks clean.
+function duplicateResult(target, { created, skipped, failed, stopped }) {
+  const already = skipped.filter((s) => s.reason === 'Already on this stand').length
+  const otherSkips = skipped.length - already
+  const firstOtherSkip = skipped.find((s) => s.reason !== 'Already on this stand')
+  const details = [
+    already ? `${already} already on that stand` : '',
+    otherSkips ? `${otherSkips} skipped${firstOtherSkip ? ` (${firstOtherSkip.reason})` : ''}` : '',
+    failed.length ? `${failed.length} failed (${failed[0].error})` : '',
+    stopped ? `stopped early: ${stopped}` : '',
+  ].filter(Boolean)
+  const tail = details.length ? ` — ${details.join(', ')}` : ''
+  if (created > 0 && !failed.length && !stopped) {
+    return { type: 'success', text: `${created} product(s) copied onto ${target.name}${tail}.` }
+  }
+  if (created > 0) {
+    return { type: 'error', text: `${created} product(s) copied onto ${target.name}, but not all${tail}.` }
+  }
+  return { type: 'error', text: `Nothing was copied onto ${target.name}${tail}.` }
+}
+
 export default function ExhibitionProductsPage() {
   const [products, setProducts] = useState([])
   const [cycles, setCycles] = useState([])
@@ -792,7 +815,9 @@ export default function ExhibitionProductsPage() {
     setDupProgress({ done: 0, total: ids.length })
     let created = 0
     const skipped = []
-    let failure = ''
+    const failed = []
+    // A batch the server refuses stops the run; the batches before it stay.
+    let stopped = ''
     try {
       // The route takes at most 200 ids per call, so a whole filter is copied in
       // consecutive batches rather than silently stopping at the first 200.
@@ -811,41 +836,22 @@ export default function ExhibitionProductsPage() {
         })
         const json = await res.json().catch(() => ({}))
         if (!res.ok || !json.ok) {
-          failure = json.error || 'Could not copy the products'
+          stopped = json.error || 'Could not copy the products'
           break
         }
         created += Number(json.created || 0)
         skipped.push(...(json.skipped || []))
-        for (const row of json.failed || []) failure = failure || row.error || 'Some products could not be copied'
+        failed.push(...(json.failed || []))
         setDupProgress({ done: Math.min(i + 200, ids.length), total: ids.length })
       }
     } catch (e) {
-      failure = e.message || 'Could not copy the products'
+      stopped = e.message || 'Could not copy the products'
     } finally {
-      const alreadyThere = skipped.filter((s) => s.reason === 'Already on this stand').length
-      const otherSkips = skipped.length - alreadyThere
-      const notes = [
-        alreadyThere ? `${alreadyThere} already on that stand` : '',
-        otherSkips ? `${otherSkips} skipped` : '',
-        failure ? `last error: ${failure}` : '',
-      ].filter(Boolean)
       // The confirmation is what is on screen while the copy runs, so it is the
       // dialog that closes when the work is done.
       setDupConfirmOpen(false)
       await load({ keepMessage: true })
-      if (created > 0 && !failure) {
-        setMsg({
-          type: 'success',
-          text: `${created} product(s) copied onto ${target.name}${notes.length ? ` — ${notes.join(', ')}` : ''}.`,
-        })
-      } else if (created > 0) {
-        setMsg({ type: 'error', text: `${created} product(s) copied onto ${target.name}, but not all — ${notes.join(', ')}.` })
-      } else {
-        setMsg({
-          type: 'error',
-          text: `Nothing was copied${notes.length ? ` — ${notes.join(', ')}` : ''}.`,
-        })
-      }
+      setMsg(duplicateResult(target, { created, skipped, failed, stopped }))
       setBusy(false)
       setDupProgress(null)
     }

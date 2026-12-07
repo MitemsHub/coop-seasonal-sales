@@ -31,25 +31,16 @@ const INSERT_CHUNK = 100
 
 const normName = (value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ')
 
-// description, discount_pct and image_urls each arrive with their own
-// migration. Detect once which ones this database has, instead of failing the
-// whole copy over a column the deploy is ahead of.
-async function detectColumns(supabase) {
-  const attempts = ['description, discount_pct, image_urls', 'description, discount_pct', 'image_urls', '']
-  for (const cols of attempts) {
-    const { error } = await supabase
-      .from('exhibition_products')
-      .select(cols ? `id, ${cols}` : 'id')
-      .limit(1)
-    if (!error) {
-      return {
-        description: cols.includes('description'),
-        discount_pct: cols.includes('discount_pct'),
-        image_urls: cols.includes('image_urls'),
-      }
-    }
-  }
-  return { description: false, discount_pct: false, image_urls: false }
+// Each of these columns arrives with its own migration. Probe them together and
+// carry only the ones this database has, so a deploy ahead of its schema still
+// copies the products instead of failing on an unknown column.
+const OPTIONAL_COLUMNS = ['description', 'discount_pct', 'image_urls']
+
+async function presentColumns(supabase) {
+  const probes = await Promise.all(
+    OPTIONAL_COLUMNS.map((col) => supabase.from('exhibition_products').select(`id, ${col}`).limit(1))
+  )
+  return Object.fromEntries(OPTIONAL_COLUMNS.map((col, i) => [col, !probes[i].error]))
 }
 
 export async function POST(request) {
@@ -58,9 +49,9 @@ export async function POST(request) {
 
   try {
     const body = await request.json().catch(() => ({}))
-    const ids = [...new Set((Array.isArray(body.ids) ? body.ids : [body.ids])
+    const ids = [...new Set((Array.isArray(body.ids) ? body.ids : [])
       .map((v) => Math.trunc(Number(v)))
-      .filter((n) => Number.isFinite(n) && n > 0))]
+      .filter((n) => n > 0))]
     if (!ids.length) return NextResponse.json({ ok: false, error: 'No products selected' }, { status: 400 })
     if (ids.length > MAX_PER_CALL) {
       return NextResponse.json({ ok: false, error: `Copy at most ${MAX_PER_CALL} products at a time` }, { status: 400 })
@@ -68,10 +59,10 @@ export async function POST(request) {
 
     const cycleId = Math.trunc(Number(body.cycle_id || 0))
     const vendorId = Math.trunc(Number(body.vendor_id || 0))
-    if (!Number.isFinite(cycleId) || cycleId <= 0) {
+    if (!(cycleId > 0)) {
       return NextResponse.json({ ok: false, error: 'Choose the season to copy into' }, { status: 400 })
     }
-    if (!Number.isFinite(vendorId) || vendorId <= 0) {
+    if (!(vendorId > 0)) {
       return NextResponse.json({ ok: false, error: 'Choose the stand to copy onto' }, { status: 400 })
     }
     const copyImages = body.copy_images !== false
@@ -90,11 +81,11 @@ export async function POST(request) {
       return NextResponse.json({ ok: false, error: 'That stand is not in the selected season' }, { status: 400 })
     }
     const branchId = Math.trunc(Number(target.branch_id || 0))
-    if (!Number.isFinite(branchId) || branchId <= 0) {
+    if (!(branchId > 0)) {
       return NextResponse.json({ ok: false, error: 'That stand has no location on record' }, { status: 400 })
     }
 
-    const cols = await detectColumns(supabase)
+    const cols = await presentColumns(supabase)
     const sourceCols = [
       'id, cycle_id, vendor_id, branch_id, category_id, name, unit, vendor_price, qty, image_url, status',
       cols.description ? 'description' : null,
@@ -102,16 +93,21 @@ export async function POST(request) {
       cols.image_urls ? 'image_urls' : null,
     ].filter(Boolean).join(', ')
 
-    const sources = []
-    for (let i = 0; i < ids.length; i += 100) {
-      const { data, error } = await supabase
-        .from('exhibition_products')
-        .select(sourceCols)
-        .in('id', ids.slice(i, i + 100))
-      if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
-      sources.push(...(data || []))
-    }
+    const { data: sourceRows, error: sourceError } = await supabase
+      .from('exhibition_products')
+      .select(sourceCols)
+      .in('id', ids)
+    if (sourceError) return NextResponse.json({ ok: false, error: sourceError.message }, { status: 500 })
+    const sources = sourceRows || []
     if (!sources.length) return NextResponse.json({ ok: false, error: 'Those products no longer exist' }, { status: 404 })
+
+    // A ticked product deleted since the list was loaded is reported with the
+    // other skips, so the desk sees it instead of a copy that quietly never
+    // happened.
+    const found = new Set(sources.map((p) => Number(p.id)))
+    const skipped = ids
+      .filter((id) => !found.has(id))
+      .map((id) => ({ name: `Product #${id}`, reason: 'No longer exists' }))
 
     // What the target stand already sells, so the same copy run twice cannot
     // double a catalogue, and so SKUs continue from its own numbering.
@@ -153,7 +149,6 @@ export async function POST(request) {
       console.warn('[products-duplicate] could not read the target season shelves:', e?.message || e)
     }
 
-    const skipped = []
     const pending = []
     for (const p of sources) {
       const name = String(p.name || '').trim()
@@ -239,18 +234,11 @@ export async function POST(request) {
     }
 
     // Shelves are recomputed for the whole stand, so this runs once per copy
-    // run — on the final batch — rather than after every 200 rows. A full
-    // catalogue would otherwise rewrite the same thousands of rows on each
-    // batch, competing with the shop while the exhibition is trading. `final`
-    // is absent on a single-request copy, which then refreshes as before.
+    // run — on the final batch — not after every batch, which would rewrite the
+    // same rows again and again while the exhibition is trading. A
+    // single-request copy has no `final` and refreshes as before.
     if (created > 0 && body.final !== false) {
-      // Put the copies on their shelves now, the same way a single create does.
-      await refreshVendorShelfKeysQuietly(supabase, vendorId, {
-        id: null,
-        name: pending[0]?.name || '',
-        description: pending[0]?.description || '',
-        category_name: categoryNames.get(Number(pending[0]?.category_id)) || '',
-      })
+      await refreshVendorShelfKeysQuietly(supabase, vendorId)
     }
 
     return NextResponse.json({ ok: true, created, skipped, failed })
