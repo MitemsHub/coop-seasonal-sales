@@ -89,6 +89,10 @@ export default function ExhibitionProductsPage() {
   const [dupVendor, setDupVendor] = useState('')
   const [dupImages, setDupImages] = useState(true)
   const [dupProgress, setDupProgress] = useState(null)
+  // Copying is easy to start by accident — with nothing ticked it takes the
+  // whole filter, which can be thousands of products. The confirmation names
+  // the stand and the count first, like the bulk delete does.
+  const [dupConfirmOpen, setDupConfirmOpen] = useState(false)
   const [imageKey, setImageKey] = useState('') // unique storage key for a new product's photos
   const [form, setForm] = useState({})
   const [categories, setCategories] = useState([])
@@ -768,6 +772,7 @@ export default function ExhibitionProductsPage() {
     () => dupCycleVendors.filter((v) => !dupBranch || String(v.branch_id) === String(dupBranch)),
     [dupCycleVendors, dupBranch]
   )
+  const dupTarget = vendors.find((v) => String(v.id) === String(dupVendor)) || null
 
   const openDuplicate = () => {
     const active = cycles.find((c) => c.status === 'active')
@@ -779,7 +784,7 @@ export default function ExhibitionProductsPage() {
   }
 
   const runDuplicate = async () => {
-    const target = vendors.find((v) => String(v.id) === String(dupVendor))
+    const target = dupTarget
     if (!target || !dupSource.length) return
     const ids = dupSource.map((p) => Number(p.id))
     setBusy(true)
@@ -822,7 +827,9 @@ export default function ExhibitionProductsPage() {
         otherSkips ? `${otherSkips} skipped` : '',
         failure ? `last error: ${failure}` : '',
       ].filter(Boolean)
-      setDupOpen(false)
+      // The confirmation is what is on screen while the copy runs, so it is the
+      // dialog that closes when the work is done.
+      setDupConfirmOpen(false)
       await load({ keepMessage: true })
       if (created > 0 && !failure) {
         setMsg({
@@ -1517,14 +1524,15 @@ export default function ExhibitionProductsPage() {
                 </span>
               </span>
             </label>
-            {dupProgress && (
-              <p role="status" aria-live="polite" className="text-xs font-semibold tabular-nums text-brand">
-                Copying {dupProgress.done.toLocaleString()}/{dupProgress.total.toLocaleString()}…
-              </p>
-            )}
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="secondary" onClick={() => setDupOpen(false)}>Cancel</Button>
-              <Button loading={busy} onClick={runDuplicate} disabled={!dupVendor || !dupSource.length || !dupCycle}>
+              <Button
+                onClick={() => {
+                  setDupOpen(false)
+                  setDupConfirmOpen(true)
+                }}
+                disabled={!dupVendor || !dupSource.length || !dupCycle}
+              >
                 Duplicate {dupSource.length.toLocaleString()} product(s)
               </Button>
             </div>
@@ -1662,6 +1670,34 @@ export default function ExhibitionProductsPage() {
           message="Products already on an order cannot be deleted — archive those instead. This cannot be undone."
           confirmLabel="Delete"
           variant="danger"
+        />
+
+        <ConfirmDialog
+          open={dupConfirmOpen}
+          // Backing out returns to the dialog with its season, location and
+          // stand still chosen, so cancelling costs nothing.
+          onClose={() => {
+            // A running copy cannot be dismissed from behind its own spinner.
+            if (busy) return
+            setDupConfirmOpen(false)
+            setDupOpen(true)
+          }}
+          onConfirm={runDuplicate}
+          loading={busy}
+          title={`Copy ${dupSource.length.toLocaleString()} product(s)?`}
+          message={
+            dupTarget
+              ? `Copy ${dupSource.length.toLocaleString()} product(s) onto "${dupTarget.name}"${
+                  dupTarget.branch_name ? ` (${dupTarget.branch_name})` : ''
+                }? Each copy becomes a new product on that stand with its own SKU — the originals stay exactly as they are, and anything that stand already sells is skipped.`
+              : ''
+          }
+          confirmLabel={
+            busy && dupProgress
+              ? `Copying ${dupProgress.done.toLocaleString()}/${dupProgress.total.toLocaleString()}…`
+              : `Copy ${dupSource.length.toLocaleString()} product(s)`
+          }
+          variant="brand"
         />
 
         <ProductImportModal
