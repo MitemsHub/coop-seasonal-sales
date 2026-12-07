@@ -805,6 +805,8 @@ export default function ExhibitionProductsPage() {
             cycle_id: Number(dupCycle),
             vendor_id: Number(dupVendor),
             copy_images: dupImages,
+            // The stand's shelves are recomputed once, after the last batch.
+            final: i + 200 >= ids.length,
           }),
         })
         const json = await res.json().catch(() => ({}))

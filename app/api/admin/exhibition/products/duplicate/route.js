@@ -238,7 +238,12 @@ export async function POST(request) {
       }
     }
 
-    if (created > 0) {
+    // Shelves are recomputed for the whole stand, so this runs once per copy
+    // run — on the final batch — rather than after every 200 rows. A full
+    // catalogue would otherwise rewrite the same thousands of rows on each
+    // batch, competing with the shop while the exhibition is trading. `final`
+    // is absent on a single-request copy, which then refreshes as before.
+    if (created > 0 && body.final !== false) {
       // Put the copies on their shelves now, the same way a single create does.
       await refreshVendorShelfKeysQuietly(supabase, vendorId, {
         id: null,
