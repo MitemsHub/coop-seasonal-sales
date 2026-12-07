@@ -49,20 +49,31 @@ export async function GET(request) {
     const branchIds = [...new Set((vendorBranches || []).map((v) => Number(v.branch_id)).filter(Boolean))]
     let branchId = 0
     if (requested && branchIds.length) {
-      const { data: match } = await supabase.from('branches').select('id').in('id', branchIds)
+      // `code` has to be read here: without it every branch compared as
+      // undefined and the request fell through to branchIds[0], so a Lagos
+      // search was answered with Abuja stands and Abuja stock.
+      const { data: match } = await supabase.from('branches').select('id, code').in('id', branchIds)
       branchId = Number((match || []).find((b) => String(b.code || '').toUpperCase() === requested)?.id) || 0
     }
     if (!branchId) branchId = branchIds[0] || 0
 
     const needle = `%${q}%`
+
+    // A stand's listings live in its own pickup location. Suggesting a stand
+    // from another branch opened its page against this branch's grid, which
+    // then read "This vendor hasn't listed products yet" for a stand that has
+    // hundreds — so the stands follow the same branch as the products.
+    let standsQuery = supabase
+      .from('exhibition_vendors')
+      .select('id, name, category, hall, address, banner_url')
+      .eq('cycle_id', cycleId)
+      .eq('status', 'active')
+      .or(`name.ilike.${needle},category.ilike.${needle},hall.ilike.${needle},address.ilike.${needle}`)
+      .limit(3)
+    if (branchId) standsQuery = standsQuery.eq('branch_id', branchId)
+
     const [standsRes, productsRes] = await Promise.all([
-      supabase
-        .from('exhibition_vendors')
-        .select('id, name, category, hall, address, banner_url')
-        .eq('cycle_id', cycleId)
-        .eq('status', 'active')
-        .or(`name.ilike.${needle},category.ilike.${needle},hall.ilike.${needle},address.ilike.${needle}`)
-        .limit(3),
+      standsQuery,
       branchId
         ? supabase
             .from('exhibition_products')
