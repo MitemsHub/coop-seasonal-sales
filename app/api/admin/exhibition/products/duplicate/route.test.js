@@ -71,7 +71,7 @@ const ARCHIVED = {
 // A stand-in for the Supabase client, shaped to the exact chain the route
 // builds. Reads are answered from the fixture by table + filters; every insert
 // is recorded so the assertions can read the rows that would have been written.
-function mockDb({ sources = [], target = TARGET, targetRows = [], categories = [], shelves = [] } = {}) {
+function mockDb({ sources = [], target = TARGET, targetRows = [], categories = [], failChunk = false, failRowNames = [] } = {}) {
   const inserts = []
   const hasFilter = (q, op, col) => q.filters.some((f) => f[0] === op && f[1] === col)
 
@@ -112,7 +112,16 @@ function mockDb({ sources = [], target = TARGET, targetRows = [], categories = [
       table === 'exhibition_vendors' ? { data: target, error: null } : { data: null, error: null }
     q.insert = async (payload) => {
       inserts.push({ table, payload })
-      return { data: null, error: null }
+      // A whole batch can be refused (a SKU taken by a parallel copy) while a
+      // single row can still be un-writable on its own.
+      if (Array.isArray(payload)) {
+        return failChunk
+          ? { data: null, error: { message: 'duplicate key value violates unique constraint "exhibition_products_cycle_id_vendor_id_sku_key"' } }
+          : { data: null, error: null }
+      }
+      return failRowNames.includes(payload.name)
+        ? { data: null, error: { message: `insert failed for "${payload.name}"` } }
+        : { data: null, error: null }
     }
     q.then = (resolve, reject) => Promise.resolve(answerList(q)).then(resolve, reject)
     return q
@@ -254,6 +263,55 @@ describe('POST /api/admin/exhibition/products/duplicate', () => {
     expect(final.status).toBe(200)
     expect((await final.json()).created).toBe(1)
     expect(refreshVendorShelfKeysQuietly).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries a refused chunk row by row and reports only the rows that failed', async () => {
+    const { client, inserts } = mockDb({
+      sources: [ANKARA, BEADED_BAG],
+      failChunk: true,
+      failRowNames: ['Beaded bag'],
+    })
+    createClient.mockReturnValue(client)
+
+    const res = await POST(request(COPY))
+    const body = await res.json()
+
+    // The call still succeeds, and says exactly what did and did not land: the
+    // desk must not read a partial copy as a clean one.
+    expect(res.status).toBe(200)
+    expect(body.ok).toBe(true)
+    expect(body.created).toBe(1)
+    expect(body.skipped).toEqual([])
+    expect(body.failed).toEqual([
+      { name: 'Beaded bag', error: 'insert failed for "Beaded bag"' },
+    ])
+
+    // One whole-batch attempt, then one insert per row in the same order.
+    expect(inserts.map((i) => (Array.isArray(i.payload) ? 'chunk' : i.payload.name))).toEqual([
+      'chunk',
+      'Ankara two-piece',
+      'Beaded bag',
+    ])
+    expect(inserts[0].payload).toHaveLength(2)
+    // The row that did land still gets its shelf refreshed.
+    expect(refreshVendorShelfKeysQuietly).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports nothing created when every row of a refused chunk fails', async () => {
+    const { client } = mockDb({
+      sources: [ANKARA],
+      failChunk: true,
+      failRowNames: ['Ankara two-piece'],
+    })
+    createClient.mockReturnValue(client)
+
+    const res = await POST(request({ ids: [ANKARA.id], cycle_id: SOURCE_CYCLE, vendor_id: TARGET.id }))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.created).toBe(0)
+    expect(body.failed).toHaveLength(1)
+    expect(refreshVendorShelfKeysQuietly).not.toHaveBeenCalled()
   })
 
   it('refuses a stand that is not in the season it was told to copy into', async () => {
