@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useRef } from 'react'
 import ProtectedRoute from '../../../components/ProtectedRoute'
 import DraggableModal from '../../../components/DraggableModal'
+import FoodOrderModal from '../../../components/FoodOrderModal'
 import ExportButton from '../../../components/ui/ExportButton'
 import Pagination from '../../../components/ui/Pagination'
 import { readUrlInt, readUrlParam, writeUrlState } from '../../../lib/urlState'
@@ -11,7 +12,7 @@ import { readListSnapshot, writeListSnapshot } from '../../../lib/listCache'
 import { createManifestDoc, addManifestTable, sanitizePdfText } from '../../../lib/pdfExport'
 import { announceRepFoodStats } from '../../../lib/repFoodStatsSync'
 import Button from '../../../components/ui/Button'
-import { CheckSquare, Inbox, RefreshCw, RotateCcw, Search, Send, Truck, XCircle, Zap } from 'lucide-react'
+import { CheckSquare, Inbox, Plus, RefreshCw, RotateCcw, Search, Send, Truck, XCircle, Zap } from 'lucide-react'
 
 // Named export: the /admin/food/cancelled page re-renders this same list with
 // status="Cancelled" (one shared component, two routes).
@@ -44,6 +45,7 @@ export function FoodOrdersAdminPageContent({ status = 'Pending' }) {
   const [cancellingOrder, setCancellingOrder] = useState(false)
   const [restoringOrders, setRestoringOrders] = useState(false)
   const [viewing, setViewing] = useState(null)
+  const [newOrderOpen, setNewOrderOpen] = useState(false)
 
   const fetchCtl = useRef(null)
   // Draggable modal now handled by reusable component
@@ -545,9 +547,22 @@ export function FoodOrdersAdminPageContent({ status = 'Pending' }) {
 
   return (
     <div className="p-4 sm:p-6 lg:p-8">
-      <div className="mb-6 flex flex-col gap-2">
-        <h1 className="text-h2 font-bold tracking-tight text-fg">Food Distribution · {status}</h1>
-        <p className="text-sm text-muted">Browse, filter, post and manage {status.toLowerCase()} orders.</p>
+      <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex flex-col gap-2">
+          <h1 className="text-h2 font-bold tracking-tight text-fg">Food Distribution · {status}</h1>
+          <p className="text-sm text-muted">Browse, filter, post and manage {status.toLowerCase()} orders.</p>
+        </div>
+        {/* The desk raises an order for a member who cannot use the portal,
+            the way the exhibition desk does: member first, then the location's
+            items. */}
+        {status === 'Pending' && (
+          <Button
+            onClick={() => setNewOrderOpen(true)}
+            leftIcon={Plus}
+          >
+            New order
+          </Button>
+        )}
       </div>
 
       {/* At-a-glance strip — the pending queue awaiting action plus
@@ -1135,7 +1150,17 @@ export function FoodOrdersAdminPageContent({ status = 'Pending' }) {
         })()}
       </DraggableModal>
 
-
+      {status === 'Pending' && (
+        <FoodOrderModal
+          open={newOrderOpen}
+          onClose={() => setNewOrderOpen(false)}
+          onCreated={(json) => {
+            setMsg({ type: 'success', text: `Order #${json.order_id} created and waiting in Pending` })
+            fetchOrders(null)
+            announceRepFoodStats()
+          }}
+        />
+      )}
     </div>
   )
 }

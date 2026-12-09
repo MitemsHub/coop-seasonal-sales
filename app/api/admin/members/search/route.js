@@ -22,7 +22,7 @@ export async function GET(request) {
     const supabase = createClient()
     const { data, error } = await supabase
       .from('members')
-      .select('member_id, full_name, phone, email, savings, loans, global_limit, grade, status, portal_enabled, password_hash, auth_user_id, branch_id, branches:branch_id(name, code)')
+      .select('member_id, full_name, phone, email, savings, loans, global_limit, grade, status, portal_enabled, password_hash, auth_user_id, branch_id, department_id, branches:branch_id(name, code), departments:department_id(name)')
       .or(`member_id.ilike.%${q}%,full_name.ilike.%${q}%,phone.ilike.%${q}%`)
       .order('member_id')
       .limit(25)
@@ -50,6 +50,9 @@ export async function GET(request) {
         has_auth: Boolean(m.auth_user_id),
         branch_name: m.branches?.name || '',
         branch_code: m.branches?.code || '',
+        // The food desk raises an order in the member's own department, so the
+        // lookup carries its name rather than making the admin find it again.
+        department_name: m.departments?.name || '',
       })),
     })
 
