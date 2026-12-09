@@ -287,9 +287,103 @@ describe('POST bulk-location-update — happy paths', () => {
     expect(b.affected_orders).toBe(2)
     // Order 40 loses its only line, order 41 keeps PALM-OIL.
     expect(b.orders_cancelled).toBe(1)
+    // The money the desk is about to give up, and the total each order drops to.
+    expect(b.money_summary.removed_amount).toBe(1000)
+    expect(b.money_summary.previous_total).toBe(1200) // 500 + 700
+    expect(b.money_summary.new_total).toBe(200) // only order 41's remaining line
+    const change40 = b.order_changes.find((c) => c.order_id === 40)
+    expect(change40).toMatchObject({ previous_total: 500, new_total: 0, removed_amount: 500, cancelled: true })
+    const change41 = b.order_changes.find((c) => c.order_id === 41)
+    expect(change41).toMatchObject({ previous_total: 700, new_total: 200, removed_amount: 500, cancelled: false })
     expect(data.deleted).not.toHaveBeenCalled()
     expect(data.updatedOrders).toHaveLength(0)
     expect(data.audit).toHaveLength(0)
+  })
+
+  it('preview prices a Loan order with the cycle interest, like the real run', async () => {
+    data = makeSupabase({
+      items: [{ item_id: 1, sku: 'RICE50KG' }],
+      orders: [
+        { order_id: 90, status: 'Posted', total_amount: 1100, payment_option: 'Loan', delivery_branch_id: 7, cycle_id: 99 },
+      ],
+      lines: [
+        { id: 1, order_id: 90, item_id: 1, qty: 1, unit_price: 500, amount: 500 },
+        { id: 2, order_id: 90, item_id: 2, qty: 1, unit_price: 500, amount: 500 },
+      ],
+    })
+    createClient.mockReturnValue(data)
+    const res = await POST(req({ branch_code: 'ABE', skus: ['RICE50KG'], cycle_id: 99, preview: true }))
+    const b = await res.json()
+    // 500 left + the mock cycle's 10% interest = 550.
+    const change = b.order_changes.find((c) => c.order_id === 90)
+    expect(change.previous_total).toBe(1100)
+    expect(change.new_total).toBe(550)
+    expect(change.removed_amount).toBe(500)
+    expect(change.cancelled).toBe(false)
+    expect(b.money_summary.new_total).toBe(550)
+    expect(data.deleted).not.toHaveBeenCalled()
+    expect(data.updatedOrders).toHaveLength(0)
+  })
+
+  it('touches only the order numbers the admin listed', async () => {
+    data = makeSupabase({
+      items: [{ item_id: 1, sku: 'RICE50KG' }],
+      orders: [
+        { order_id: 70, status: 'Pending', total_amount: 500, payment_option: 'Cash', delivery_branch_id: 7, cycle_id: 99 },
+        { order_id: 71, status: 'Pending', total_amount: 500, payment_option: 'Cash', delivery_branch_id: 7, cycle_id: 99 },
+        { order_id: 72, status: 'Posted', total_amount: 500, payment_option: 'Cash', delivery_branch_id: 7, cycle_id: 99 },
+      ],
+      lines: [
+        { id: 1, order_id: 70, item_id: 1, qty: 1, unit_price: 250, amount: 250 },
+        { id: 2, order_id: 71, item_id: 1, qty: 1, unit_price: 250, amount: 250 },
+        { id: 3, order_id: 72, item_id: 1, qty: 1, unit_price: 250, amount: 250 },
+        { id: 4, order_id: 72, item_id: 2, qty: 1, unit_price: 250, amount: 250 },
+      ],
+    })
+    createClient.mockReturnValue(data)
+    const res = await POST(
+      req({ branch_code: 'ABE', skus: ['RICE50KG'], cycle_id: 99, order_ids: [70, 72] })
+    )
+    const b = await res.json()
+    expect(res.status).toBe(200)
+    expect(b.ok).toBe(true)
+    expect(b.requested_order_ids).toEqual([70, 72])
+    expect(b.affected_orders).toBe(2)
+    expect(b.removed_lines).toBe(2)
+    // Order 71 matched the SKU but was not named, so it keeps its line.
+    expect(data.updatedOrders.find((o) => o.order_id === 71)).toBeUndefined()
+    expect(data.deleted).toHaveBeenCalledWith([1, 3])
+  })
+
+  it('names order numbers that are not at this branch instead of failing', async () => {
+    data = makeSupabase({
+      items: [{ item_id: 1, sku: 'RICE50KG' }],
+      orders: [
+        { order_id: 80, status: 'Pending', total_amount: 500, payment_option: 'Cash', delivery_branch_id: 7, cycle_id: 99 },
+      ],
+      lines: [
+        { id: 1, order_id: 80, item_id: 1, qty: 1, unit_price: 250, amount: 250 },
+        { id: 2, order_id: 80, item_id: 2, qty: 1, unit_price: 250, amount: 250 },
+      ],
+    })
+    createClient.mockReturnValue(data)
+    const res = await POST(
+      req({ branch_code: 'ABE', skus: ['RICE50KG'], cycle_id: 99, order_ids: [80, 999] })
+    )
+    const b = await res.json()
+    expect(b.ok).toBe(true)
+    expect(b.affected_orders).toBe(1)
+    expect(b.unmatched_order_ids).toEqual([999])
+  })
+
+  it('400 when order_ids holds no order numbers', async () => {
+    createClient.mockReturnValue(makeSupabase())
+    const res = await POST(
+      req({ branch_code: 'ABE', skus: ['RICE50KG'], cycle_id: 99, order_ids: ['abc'] })
+    )
+    const b = await res.json()
+    expect(res.status).toBe(400)
+    expect(b.error).toBe('order_ids must be order numbers')
   })
 
   it('says a run cannot be restored when its snapshot could not be saved', async () => {

@@ -52,6 +52,9 @@ export default function AdminMarkupsPage() {
   // Bulk delivery location update states
   const [bulkBranchCode, setBulkBranchCode] = useState('')
   const [bulkSkus, setBulkSkus] = useState('')
+  // Optional order-number list. One SKU at a busy branch can sit in over a
+  // hundred orders; naming the orders keeps a run to exactly those.
+  const [bulkOrderIds, setBulkOrderIds] = useState('')
   const [bulkCycleId, setBulkCycleId] = useState('')
   const [bulkProcessing, setBulkProcessing] = useState(false)
   const [bulkResult, setBulkResult] = useState(null)
@@ -412,10 +415,12 @@ export default function AdminMarkupsPage() {
           setBulkResult({ ok: false, error: 'Please select a cycle — removal is scoped to one cycle, so it cannot run across all cycles' })
           return
         }
+        const orderIdsArray = parseOrderNumbers(bulkOrderIds)
         payload = {
           branch_code: bulkBranchCode,
           skus: skusArray,
           cycle_id: Number(bulkCycleId),
+          ...(orderIdsArray.length ? { order_ids: orderIdsArray } : {}),
         }
       }
 
@@ -455,7 +460,17 @@ export default function AdminMarkupsPage() {
       setBulkResult({ ok: false, error: 'Please select a cycle — removal is scoped to one cycle, so it cannot run across all cycles' })
       return
     }
-    const payload = { branch_code: bulkBranchCode, skus: skusArray, cycle_id: Number(bulkCycleId) }
+    const orderIdsArray = parseOrderNumbers(bulkOrderIds)
+    if (orderIdsArray.length > 500) {
+      setBulkResult({ ok: false, error: 'Too many order numbers — list 500 or fewer' })
+      return
+    }
+    const payload = {
+      branch_code: bulkBranchCode,
+      skus: skusArray,
+      cycle_id: Number(bulkCycleId),
+      ...(orderIdsArray.length ? { order_ids: orderIdsArray } : {}),
+    }
     setBulkConfirmPayload(payload)
     setBulkPreview(null)
     setBulkPreviewError('')
@@ -599,12 +614,26 @@ export default function AdminMarkupsPage() {
     }
   }
 
+  const money = (n) => `₦${Math.round(Number(n || 0)).toLocaleString('en-NG')}`
+
+  // "2347, #2243  2243" -> [2347, 2243]: digits only, no repeats.
+  const parseOrderNumbers = (text) => [
+    ...new Set(
+      String(text || '')
+        .split(/[\s,;]+/)
+        .map((s) => s.replace(/[^0-9]/g, ''))
+        .filter(Boolean)
+        .map(Number)
+    ),
+  ].filter((n) => Number.isInteger(n) && n > 0)
+
   // Confirmation-dialog context: the branch/cycle names the admin picked and
   // whether the cycle is a finished season (is_active is the app-wide open flag).
   const bulkBranch = branches.find((b) => b.code === bulkBranchCode) || null
   const bulkCycle = cycles.find((c) => String(c.id) === String(bulkCycleId)) || null
   const bulkCycleClosed = !!bulkCycle && !bulkCycle.is_active
   const bulkConfirmSkus = bulkConfirmPayload?.skus || []
+  const bulkConfirmOrderIds = Array.isArray(bulkConfirmPayload?.order_ids) ? bulkConfirmPayload.order_ids : []
   const bulkConfirmBlocked =
     bulkPreviewLoading || Boolean(bulkPreviewError) || !bulkPreview || bulkPreview.removed_lines === 0
 
@@ -1018,6 +1047,19 @@ export default function AdminMarkupsPage() {
               placeholder="e.g., RICE-25KG, GROUNDNUT-OIL"
             />
           </div>
+          <div className="w-full sm:w-64">
+            <Label htmlFor="bulk-order-ids">Order numbers (optional)</Label>
+            <Input
+              id="bulk-order-ids"
+              type="text"
+              value={bulkOrderIds}
+              onChange={(e) => setBulkOrderIds(e.target.value)}
+              placeholder="e.g. 2347, 2243"
+            />
+            <p className="mt-1 text-[11px] text-muted">
+              Fill this in to touch only those orders. Blank means every order at the branch.
+            </p>
+          </div>
           <div className="w-full sm:w-48">
             <Label htmlFor="bulk-cycle">Cycle</Label>
             <Select
@@ -1182,6 +1224,14 @@ export default function AdminMarkupsPage() {
             <dt className="w-16 shrink-0 text-muted">Items</dt>
             <dd className="break-words text-fg">{bulkConfirmSkus.join(', ') || '—'}</dd>
           </div>
+          <div className="flex gap-3">
+            <dt className="w-16 shrink-0 text-muted">Orders</dt>
+            <dd className="break-words text-fg">
+              {bulkConfirmOrderIds.length
+                ? `Only ${bulkConfirmOrderIds.map((id) => `#${id}`).join(', ')}`
+                : 'Every order at this branch in this cycle'}
+            </dd>
+          </div>
         </dl>
 
         {bulkCycleClosed && (
@@ -1204,13 +1254,73 @@ export default function AdminMarkupsPage() {
           ) : bulkPreview ? (
             bulkPreview.removed_lines === 0 ? (
               <p className="text-muted">
-                No order lines match those SKUs for this branch and cycle — nothing will be removed.
+                No order lines match those SKUs for this branch and cycle
+                {bulkConfirmOrderIds.length ? ' among the order numbers you listed' : ''} — nothing will be removed.
               </p>
             ) : (
               <div className="space-y-1">
                 <p className="font-medium text-fg">
                   Will remove {bulkPreview.removed_lines} item line(s) from {bulkPreview.affected_orders} order(s).
                 </p>
+                {bulkPreview.unmatched_order_ids?.length > 0 && (
+                  <p className="text-xs text-warning-fg">
+                    Not found at this branch in this cycle, so ignored:{' '}
+                    {bulkPreview.unmatched_order_ids.map((id) => `#${id}`).join(', ')}
+                  </p>
+                )}
+                {bulkPreview.money_summary && (
+                  <div className="mt-2 rounded-md border border-line bg-surface p-2.5">
+                    <p className="text-[11px] uppercase tracking-wide text-muted">Taken off these orders</p>
+                    <p className="text-lg font-bold tabular-nums text-fg">
+                      {money(bulkPreview.money_summary.removed_amount)}
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted">
+                      Goods value of the removed lines ({bulkPreview.money_summary.removed_qty} unit
+                      {bulkPreview.money_summary.removed_qty === 1 ? '' : 's'}). Order totals drop from{' '}
+                      {money(bulkPreview.money_summary.previous_total)} to{' '}
+                      <span className="font-semibold text-fg">{money(bulkPreview.money_summary.new_total)}</span>.
+                    </p>
+                  </div>
+                )}
+                {bulkPreview.order_changes?.length > 0 && (
+                  <div className="mt-2 max-h-52 overflow-y-auto rounded-md border border-line">
+                    <table className="w-full text-xs">
+                      <thead className="sticky top-0 bg-subtle text-[11px] uppercase tracking-wide text-muted">
+                        <tr>
+                          <th className="px-2 py-1.5 text-left font-semibold">Order</th>
+                          <th className="px-2 py-1.5 text-right font-semibold">Removed</th>
+                          <th className="px-2 py-1.5 text-right font-semibold">Old → new total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-line">
+                        {bulkPreview.order_changes.slice(0, 25).map((c) => (
+                          <tr key={c.order_id}>
+                            <td className="px-2 py-1 text-fg">
+                              #{c.order_id}
+                              {c.cancelled && (
+                                <span className="ml-1 text-[10px] font-semibold uppercase text-warning-fg">
+                                  cancels
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-2 py-1 text-right tabular-nums text-fg">
+                              −{money(c.removed_amount)}
+                            </td>
+                            <td className="px-2 py-1 text-right tabular-nums text-fg">
+                              {money(c.previous_total)} → <span className="font-semibold">{money(c.new_total)}</span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {bulkPreview.order_changes.length > 25 && (
+                      <p className="border-t border-line px-2 py-1 text-[11px] text-muted">
+                        Showing the 25 largest of {bulkPreview.order_changes.length} orders. The figures above
+                        cover all of them.
+                      </p>
+                    )}
+                  </div>
+                )}
                 {bulkPreview.retired_items?.length > 0 && (
                   <div className="mt-2 rounded-md border border-warning-border bg-warning-bg/60 p-2 text-warning-fg">
                     <p className="font-medium">

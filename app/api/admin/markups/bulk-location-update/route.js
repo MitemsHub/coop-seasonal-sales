@@ -39,6 +39,20 @@ export async function POST(request) {
       return NextResponse.json({ ok: false, error: 'At least one SKU is required' }, { status: 400 })
     }
 
+    // Optional order-number list: a run with one named order can never touch
+    // another. One SKU at a busy branch can sit in over a hundred orders, so
+    // the desk needs a way to say "only these".
+    const rawOrderIds = body.order_ids
+    const requestedOrderIds = Array.isArray(rawOrderIds)
+      ? [...new Set(rawOrderIds.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0))]
+      : []
+    if (Array.isArray(rawOrderIds) && rawOrderIds.length > 0 && requestedOrderIds.length === 0) {
+      return NextResponse.json({ ok: false, error: 'order_ids must be order numbers' }, { status: 400 })
+    }
+    if (requestedOrderIds.length > 500) {
+      return NextResponse.json({ ok: false, error: 'Too many order numbers (max 500)' }, { status: 400 })
+    }
+
     const supabase = createClient()
 
     // order_lines uses qty/amount (not quantity/line_total) — these names are
@@ -81,21 +95,34 @@ export async function POST(request) {
 
     const ordersQuery = supabase
       .from('orders')
-      .select('order_id, status, total_amount, payment_option, cycle_id')
+      .select('order_id, status, total_amount, payment_option, cycle_id, member_id')
       .eq('delivery_branch_id', branchId)
       .eq('cycle_id', cycleId)
       .in('status', ['Pending', 'Posted', 'Delivered'])
 
-    const { data: orders, error: oErr } = await ordersQuery
+    const { data: branchOrders, error: oErr } = await ordersQuery
     if (oErr) return NextResponse.json({ ok: false, error: oErr.message }, { status: 500 })
 
-    if (!orders || orders.length === 0) {
+    // A named list narrows the run to those orders only. A blank list keeps the
+    // branch-wide behaviour the tool had.
+    const orders = requestedOrderIds.length
+      ? (branchOrders || []).filter((o) => requestedOrderIds.includes(Number(o.order_id)))
+      : branchOrders || []
+    const unmatchedOrderIds = requestedOrderIds.filter(
+      (id) => !orders.some((o) => Number(o.order_id) === id)
+    )
+
+    if (orders.length === 0) {
       return NextResponse.json({
         ok: true,
-        message: 'No Pending/Posted/Delivered orders found for this branch',
+        message: requestedOrderIds.length
+          ? 'None of the listed order numbers is at this branch in this cycle — nothing was removed.'
+          : 'No Pending/Posted/Delivered orders found for this branch',
         affected_orders: 0,
         removed_lines: 0,
         missing_skus: missingSkus,
+        requested_order_ids: requestedOrderIds,
+        unmatched_order_ids: unmatchedOrderIds,
       })
     }
 
@@ -151,6 +178,8 @@ export async function POST(request) {
         item_summary: [],
         retired_items: [],
         missing_skus: missingSkus,
+        requested_order_ids: requestedOrderIds,
+        unmatched_order_ids: unmatchedOrderIds,
       })
     }
 
@@ -163,28 +192,101 @@ export async function POST(request) {
       const previewOrderIds = [...new Set(linesToRemove.map((l) => l.order_id))]
       const { data: allLines, error: allErr } = await supabase
         .from('order_lines')
-        .select('id, order_id')
+        .select('id, order_id, qty, amount')
         .in('order_id', previewOrderIds)
       if (allErr) return NextResponse.json({ ok: false, error: allErr.message }, { status: 500 })
 
-      const totalByOrder = new Map()
+      const removedLineIds = new Set(linesToRemove.map((l) => l.id))
+      const lineCountByOrder = new Map()
+      const baseLeftByOrder = new Map()
       for (const l of allLines || []) {
-        totalByOrder.set(l.order_id, (totalByOrder.get(l.order_id) || 0) + 1)
+        lineCountByOrder.set(l.order_id, (lineCountByOrder.get(l.order_id) || 0) + 1)
+        if (!removedLineIds.has(l.id)) {
+          baseLeftByOrder.set(l.order_id, (baseLeftByOrder.get(l.order_id) || 0) + Number(l.amount || 0))
+        }
       }
-      const removingByOrder = new Map()
+      const removedByOrder = new Map()
       for (const l of linesToRemove) {
-        removingByOrder.set(l.order_id, (removingByOrder.get(l.order_id) || 0) + 1)
+        const entry = removedByOrder.get(l.order_id) || { amount: 0, qty: 0, lines: 0 }
+        entry.amount += Number(l.amount || 0)
+        entry.qty += Number(l.qty || 0)
+        entry.lines += 1
+        removedByOrder.set(l.order_id, entry)
       }
-      const ordersCancelled = previewOrderIds.filter(
-        (id) => (removingByOrder.get(id) || 0) >= (totalByOrder.get(id) || 0)
-      ).length
+
+      // The money is what the desk is deciding about, so the preview prices the
+      // run exactly like the real one: the line amounts that stay, plus the
+      // cycle's loan interest on a Loan order. An order left with no lines is
+      // cancelled, so its new total is zero.
+      const rateByCycle = new Map()
+      const loanOrderCycles = new Set(
+        (orders || [])
+          .filter((o) => o.payment_option === 'Loan' && previewOrderIds.includes(o.order_id))
+          .map((o) => o.cycle_id ?? cycleId)
+      )
+      for (const cid of loanOrderCycles) {
+        let rate = 13
+        try {
+          const { data: rRow, error: rErr } = await supabase
+            .from('cycles')
+            .select('food_loan_interest_rate_pct')
+            .eq('id', cid)
+            .maybeSingle()
+          if (!rErr && rRow && rRow.food_loan_interest_rate_pct != null) {
+            rate = Math.max(0, Number(rRow.food_loan_interest_rate_pct || 0))
+          }
+        } catch {}
+        rateByCycle.set(cid, rate)
+      }
+
+      const round2 = (v) => Math.round(Number(v || 0) * 100) / 100
+      const orderChanges = previewOrderIds
+        .map((orderId) => {
+          const orderRow = (orders || []).find((o) => o.order_id === orderId)
+          const removed = removedByOrder.get(orderId) || { amount: 0, qty: 0, lines: 0 }
+          const linesLeft = Math.max(0, (lineCountByOrder.get(orderId) || 0) - removed.lines)
+          const cancelled = linesLeft === 0
+          const baseLeft = Math.max(0, Number(baseLeftByOrder.get(orderId) || 0))
+          const cid = orderRow?.cycle_id ?? cycleId
+          const rate = rateByCycle.get(cid) ?? 13
+          const newTotal = cancelled
+            ? 0
+            : orderRow?.payment_option === 'Loan'
+              ? baseLeft + Math.round(baseLeft * (rate / 100))
+              : baseLeft
+          return {
+            order_id: orderId,
+            member_id: orderRow?.member_id ?? null,
+            payment_option: orderRow?.payment_option ?? null,
+            previous_total: round2(orderRow?.total_amount),
+            new_total: round2(newTotal),
+            removed_amount: round2(removed.amount),
+            removed_qty: removed.qty,
+            removed_lines: removed.lines,
+            lines_left: linesLeft,
+            cancelled,
+          }
+        })
+        .sort((a, b) => b.removed_amount - a.removed_amount)
+
+      const sumBy = (key) => round2(orderChanges.reduce((s, c) => s + Number(c[key] || 0), 0))
+      const moneySummary = {
+        removed_amount: sumBy('removed_amount'),
+        removed_qty: orderChanges.reduce((s, c) => s + Number(c.removed_qty || 0), 0),
+        previous_total: sumBy('previous_total'),
+        new_total: sumBy('new_total'),
+      }
+      const MAX_CHANGES = 500
 
       return NextResponse.json({
         ok: true,
         preview: true,
         affected_orders: previewOrderIds.length,
         removed_lines: linesToRemove.length,
-        orders_cancelled: ordersCancelled,
+        orders_cancelled: orderChanges.filter((c) => c.cancelled).length,
+        money_summary: moneySummary,
+        order_changes: orderChanges.slice(0, MAX_CHANGES),
+        order_changes_truncated: orderChanges.length > MAX_CHANGES,
         removed_details: linesToRemove.map((l) => ({
           order_id: l.order_id,
           item_id: l.item_id,
@@ -194,6 +296,8 @@ export async function POST(request) {
         item_summary: itemSummary,
         retired_items: retiredItems,
         missing_skus: missingSkus,
+        requested_order_ids: requestedOrderIds,
+        unmatched_order_ids: unmatchedOrderIds,
       })
     }
 
@@ -229,7 +333,7 @@ export async function POST(request) {
             retired_skus: retiredItems,
             removed_lines: linesToRemove.length,
             affected_orders: affectedOrderIds.length,
-            payload: { orders: orderState, lines: linesToRemove },
+            payload: { orders: orderState, lines: linesToRemove, requested_order_ids: requestedOrderIds },
           })
           .select('id')
           .single()
@@ -394,6 +498,8 @@ export async function POST(request) {
       item_summary: itemSummary,
       retired_items: retiredItems,
       missing_skus: missingSkus,
+      requested_order_ids: requestedOrderIds,
+      unmatched_order_ids: unmatchedOrderIds,
       errors,
     })
   } catch (e) {
