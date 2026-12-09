@@ -38,6 +38,7 @@ function ExhibitionShopContent() {
   const {
     catalog,
     stands: railStands,
+    standsLoading,
     products,
     total,
     hasMore,
@@ -257,10 +258,20 @@ function ExhibitionShopContent() {
                   </span>
                 </div>
 
-                {stands.length === 0 ? (
+                {standsLoading ? (
+                  <div className="mb-6 flex gap-3 overflow-hidden">
+                    {[0, 1, 2].map((i) => (
+                      <Skeleton key={i} className="h-[148px] w-[calc(50%-6px)] shrink-0 rounded-2xl sm:w-[calc(33.333%-8px)] lg:w-[calc(25%-9px)] xl:w-[calc(20%-9.6px)]" />
+                    ))}
+                  </div>
+                ) : stands.length === 0 ? (
                   <div className="rounded-2xl border border-line-subtle bg-subtle/40 px-4 py-6 text-center">
-                    <p className="text-sm font-medium text-fg">No stands match “{filters.search.trim()}”</p>
-                    <p className="mt-0.5 text-chips text-muted">Try another name, or clear the search.</p>
+                    <p className="text-sm font-medium text-fg">
+                      {q ? `No stands match “${filters.search.trim()}”` : 'No stands at this location yet'}
+                    </p>
+                    <p className="mt-0.5 text-chips text-muted">
+                      {q ? 'Try another name, or clear the search.' : 'The stands are still setting up here.'}
+                    </p>
                   </div>
                 ) : (
                   <ExhibitionHubs

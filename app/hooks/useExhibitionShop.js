@@ -171,6 +171,10 @@ export default function useExhibitionShop({ pageSize = 24, initialVendorId = nul
     const controller = new AbortController()
     let attempt = 0
     let retryTimer = null
+    // A new location must not keep drawing the old one's stands: the facet
+    // counts have already moved, so every old stand would filter out and the
+    // rail would read "no stands" while its request is still on the way.
+    setStands([])
     setStandsLoading(true)
 
     const load = () => {
@@ -199,7 +203,13 @@ export default function useExhibitionShop({ pageSize = 24, initialVendorId = nul
 
     return () => {
       clearTimeout(retryTimer)
-      controller.abort()
+      // This effect runs again when the catalogue answers with the branch the
+      // server resolved. That is not a location change: aborting here would
+      // kill the request the member's pick just started, and the early return
+      // above would never start it again — the rail stayed on the old stands
+      // until the member picked a location a second time. Only a different
+      // location cancels this one.
+      if (railBranchRef.current !== code) controller.abort()
     }
   }, [branchCode, pickedBranch, catalog?.branch_code, enabled, memberId])
 
