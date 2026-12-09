@@ -1056,7 +1056,9 @@ export default function AdminMarkupsPage() {
                 )}
                 {bulkResult.errors?.length > 0 && (
                   <p className="mt-1 text-xs text-danger-fg">
-                    Errors: {bulkResult.errors.map((e) => `Order #${e.order_id}: ${e.error}`).join('; ')}
+                    {/* Run-wide problems (a snapshot that could not be saved)
+                        carry no order id — they used to print as "Order #null". */}
+                    Errors: {bulkResult.errors.map((e) => (e.order_id != null ? `Order #${e.order_id}: ${e.error}` : e.error)).join('; ')}
                   </p>
                 )}
               </div>

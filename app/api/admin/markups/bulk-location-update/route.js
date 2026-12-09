@@ -8,7 +8,7 @@
 // Returns { ok, affected_orders, removed_lines, errors }
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
-import { selectWithOptionalColumn } from '@/lib/optionalColumn'
+import { selectWithOptionalColumn, updateWithOptionalField } from '@/lib/optionalColumn'
 import { validateSession } from '@/lib/validation'
 
 export const runtime = 'nodejs'
@@ -304,11 +304,16 @@ export async function POST(request) {
       }
 
       if (!remainingLines || remainingLines.length === 0) {
-        // Order has no more items — cancel it and zero its item count
-        const { error: cancelErr } = await supabase
-          .from('orders')
-          .update({ status: 'Cancelled', total_amount: 0, total_qty: 0, updated_at: new Date().toISOString() })
-          .eq('order_id', orderId)
+        // Order has no more items — cancel it and zero its item count.
+        // orders.total_qty is optional: the live food schema has no such
+        // column, and one unknown column rejects the whole PATCH, which left
+        // the order total (and the cancellation) uncorrected. The money is not
+        // optional, so the patch retries without the item count.
+        const { error: cancelErr } = await updateWithOptionalField(
+          { status: 'Cancelled', total_amount: 0, total_qty: 0, updated_at: new Date().toISOString() },
+          'total_qty',
+          (patch) => supabase.from('orders').update(patch).eq('order_id', orderId)
+        )
         if (cancelErr) errors.push({ order_id: orderId, error: cancelErr.message })
         change.cancelled = true
       } else {
@@ -323,10 +328,11 @@ export async function POST(request) {
         // Update the order total and the item count left on it
         const roundedTotal = Math.round(newTotal * 100) / 100
         change.newTotal = roundedTotal
-        const { error: updateErr } = await supabase
-          .from('orders')
-          .update({ total_amount: roundedTotal, total_qty: remainingQty, updated_at: new Date().toISOString() })
-          .eq('order_id', orderId)
+        const { error: updateErr } = await updateWithOptionalField(
+          { total_amount: roundedTotal, total_qty: remainingQty, updated_at: new Date().toISOString() },
+          'total_qty',
+          (patch) => supabase.from('orders').update(patch).eq('order_id', orderId)
+        )
         if (updateErr) errors.push({ order_id: orderId, error: updateErr.message })
       }
 

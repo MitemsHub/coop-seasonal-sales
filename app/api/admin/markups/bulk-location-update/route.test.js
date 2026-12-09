@@ -18,7 +18,7 @@ import { validateSession } from '@/lib/validation'
 const ok = { ...new Response().clone(), json: async () => ({}) }
 const json = (obj, init) => new Response(JSON.stringify(obj), { status: 200, ...init })
 
-function makeSupabase({ orders = [], lines = [], items = [], cycleColErr = null, branchErr = null } = {}) {
+function makeSupabase({ orders = [], lines = [], items = [], cycleColErr = null, branchErr = null, missingTotalQty = false } = {}) {
   const del = vi.fn(() => Promise.resolve({ error: null }))
   const updatedOrders = []
   const upd = vi.fn((patch) => ({ eq: (col, val) => {
@@ -39,6 +39,16 @@ function makeSupabase({ orders = [], lines = [], items = [], cycleColErr = null,
     from(table) {
       const update = (patch) => ({
         eq: (_col, val) => {
+          // Emulate a deployed food schema with no orders.total_qty: PostgREST
+          // rejects the whole PATCH when one column is unknown.
+          if (missingTotalQty && 'total_qty' in patch) {
+            return Promise.resolve({
+              error: {
+                code: 'PGRST204',
+                message: "Could not find the 'total_qty' column of 'orders' in the schema cache",
+              },
+            })
+          }
           const order = updatedOrders.find((o) => o.order_id === val)
           if (order) Object.assign(order, patch)
           else updatedOrders.push({ order_id: val, ...patch })
@@ -283,6 +293,39 @@ describe('POST bulk-location-update — happy paths', () => {
     expect(data.deleted).not.toHaveBeenCalled()
     expect(data.updatedOrders).toHaveLength(0)
     expect(data.audit).toHaveLength(0)
+  })
+
+  it('writes the recalculated total even when orders.total_qty does not exist', async () => {
+    data = makeSupabase({
+      missingTotalQty: true,
+      items: [{ item_id: 1, sku: 'RICE50KG' }],
+      orders: [
+        { order_id: 50, status: 'Posted', total_amount: 300, payment_option: 'Cash', delivery_branch_id: 7, cycle_id: 99 },
+        { order_id: 51, status: 'Posted', total_amount: 200, payment_option: 'Cash', delivery_branch_id: 7, cycle_id: 99 },
+      ],
+      lines: [
+        { id: 1, order_id: 50, item_id: 1, qty: 1, unit_price: 100, amount: 100 }, // removed
+        { id: 2, order_id: 50, item_id: 3, qty: 1, unit_price: 200, amount: 200 }, // kept
+        { id: 3, order_id: 51, item_id: 1, qty: 2, unit_price: 100, amount: 200 }, // removed, last one
+      ],
+    })
+    createClient.mockReturnValue(data)
+    const res = await POST(req({ branch_code: 'ABE', skus: ['RICE50KG'], cycle_id: 99 }))
+    const b = await res.json()
+    expect(b.ok).toBe(true)
+    // No red errors: the item count is dropped, not the removal.
+    expect(b.errors).toEqual([])
+    const o50 = data.updatedOrders.find((o) => o.order_id === 50)
+    expect(o50.total_amount).toBe(200) // the line that stayed
+    expect(o50.total_qty).toBeUndefined()
+    // Order 51 is emptied — it still gets cancelled, just without the count.
+    const o51 = data.updatedOrders.find((o) => o.order_id === 51)
+    expect(o51.status).toBe('Cancelled')
+    expect(o51.total_amount).toBe(0)
+    // The audit row still reports the item count it calculated from the lines.
+    const audit50 = data.audit.find((a) => a.order_id === '50')
+    expect(audit50.detail.new_total).toBe(200)
+    expect(audit50.detail.new_total_qty).toBe(1)
   })
 
   it('respects status filter (never touches Cancelled orders)', async () => {

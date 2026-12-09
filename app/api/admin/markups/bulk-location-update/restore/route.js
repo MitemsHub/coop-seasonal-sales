@@ -9,7 +9,7 @@
 //      the same restore can be retried, and the response names what is left.
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
-import { insertWithOptionalField } from '@/lib/optionalColumn'
+import { insertWithOptionalField, selectWithOptionalColumn, updateWithOptionalField } from '@/lib/optionalColumn'
 import { validateSession } from '@/lib/validation'
 
 export const runtime = 'nodejs'
@@ -153,11 +153,13 @@ export async function POST(request) {
       const orderId = state.order_id
       if (orderId == null) continue
 
-      const { data: orderRow, error: orderErr } = await supabase
-        .from('orders')
-        .select('order_id, status, payment_option, cycle_id, total_amount, total_qty')
-        .eq('order_id', orderId)
-        .maybeSingle()
+      // orders.total_qty is absent on the live food schema; asking for it by
+      // name fails the whole read, so it is read only where it exists.
+      const { data: orderRow, error: orderErr } = await selectWithOptionalColumn(
+        'order_id, status, payment_option, cycle_id, total_amount, total_qty',
+        'total_qty',
+        (cols) => supabase.from('orders').select(cols).eq('order_id', orderId).maybeSingle()
+      )
       if (orderErr) {
         const failure = { order_id: orderId, error: orderErr.message }
         failedOrders.push(failure)
@@ -202,7 +204,9 @@ export async function POST(request) {
         patch.status = state.status
       }
 
-      const { error: updErr } = await supabase.from('orders').update(patch).eq('order_id', orderId)
+      const { error: updErr } = await updateWithOptionalField(patch, 'total_qty', (p) =>
+        supabase.from('orders').update(p).eq('order_id', orderId)
+      )
       if (updErr) {
         const failure = { order_id: orderId, error: updErr.message }
         failedOrders.push(failure)
