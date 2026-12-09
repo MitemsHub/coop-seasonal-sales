@@ -513,7 +513,7 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
             ) : filteredItems.length === 0 ? (
               <p className="rounded-xl border border-dashed border-line px-3 py-6 text-center text-sm text-muted">
                 {items.length === 0
-                  ? 'This location has no priced items in the active cycle.'
+                  ? `This location has no priced items in ${cycleName || 'the selected cycle'}.`
                   : `No item matches “${itemTerm.trim()}”.`}
               </p>
             ) : (
