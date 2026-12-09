@@ -8,6 +8,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import DraggableModal from '../../components/DraggableModal'
 import ContinueShoppingBanner from '../../components/ContinueShoppingBanner'
 import ModuleClosedPanel from '../../components/ModuleClosedPanel'
+import DeliveryLocationGuide from '../../components/DeliveryLocationGuide'
 import { supabase } from '@/lib/supabaseClient'
 import { touchCart } from '@/lib/cartTouch'
 import useCartCount from '../../hooks/useCartCount'
@@ -41,6 +42,9 @@ function RamShopPageContent() {
   const [selectedRamCategory, setSelectedRamCategory] = useState('')
   const [categoryTouched, setCategoryTouched] = useState(false)
   const [shoppingOpen, setShoppingOpen] = useState(true)
+  // Delivery-location guide — open as soon as the shop page mounts, so the
+  // member picks or checks the location in the order details before ordering.
+  const [locationGuideOpen, setLocationGuideOpen] = useState(true)
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [message, setMessage] = useState(null)
@@ -516,6 +520,14 @@ function RamShopPageContent() {
         {/* Continue-shopping banner — surfaces the Food cart here;
             the ram cart is already covered by the sticky bar. */}
         <ContinueShoppingBanner excludeModules={['ram']} className="mb-fluid-lg" />
+        <DeliveryLocationGuide
+          open={locationGuideOpen && deliveryLocations.length > 0}
+          onClose={() => setLocationGuideOpen(false)}
+          currentLocation={selectedLocation?.delivery_location || selectedLocation?.name || ''}
+          hint="Select your delivery location in your order details below."
+          savedHint="Change it below if this order goes somewhere else."
+          detail="Your vendor and pickup point come from the location you pick."
+        />
         <div className="flex items-center justify-between mb-6">
           <h1 className="text-[1.0625rem] font-bold text-fg sm:text-h1">
             Ram Sales ({shoppingOpen ? 'Opened' : 'Closed'})
