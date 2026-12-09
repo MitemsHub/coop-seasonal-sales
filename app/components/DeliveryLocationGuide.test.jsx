@@ -1,6 +1,6 @@
 // app/components/DeliveryLocationGuide.test.jsx
 // The shop guide has one job: tell the member where to choose the delivery
-// location, and go away when they say they have read it.
+// location on every visit, and go away when they say they have read it.
 
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
@@ -11,6 +11,14 @@ describe('DeliveryLocationGuide', () => {
     render(<DeliveryLocationGuide open onClose={() => {}} />)
     expect(screen.getByRole('dialog', { name: /choose your delivery location/i })).toBeTruthy()
     expect(screen.getByText(/top right of this page/i)).toBeTruthy()
+    expect(screen.getByText(/items and prices in the shop depend on the location/i)).toBeTruthy()
+  })
+
+  it('shows the saved location and still points at the picker', () => {
+    render(<DeliveryLocationGuide open onClose={() => {}} currentLocation="Lagos" />)
+    expect(screen.getByText('Lagos')).toBeTruthy()
+    expect(screen.getByText(/top right of this page/i)).toBeTruthy()
+    expect(screen.getByText(/change it\s+at the top right/i)).toBeTruthy()
   })
 
   it('renders nothing while closed', () => {
@@ -20,7 +28,7 @@ describe('DeliveryLocationGuide', () => {
 
   it('closes when the member taps Got it', () => {
     const onClose = vi.fn()
-    render(<DeliveryLocationGuide open onClose={onClose} />)
+    render(<DeliveryLocationGuide open onClose={onClose} currentLocation="Lagos" />)
     fireEvent.click(screen.getByRole('button', { name: /got it/i }))
     expect(onClose).toHaveBeenCalledTimes(1)
   })

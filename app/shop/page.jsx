@@ -448,32 +448,21 @@ function ShopPageContent() {
     }
   }, [memberId])
 
-  // Guide to the delivery-location selector: only for a signed-in member, only
-  // while no location is chosen, and only until they have seen it once. The
-  // short delay lets the saved preferences land first, so a returning member
-  // with a location stored never sees it.
+  // Guide to the delivery-location selector: shown to every signed-in member on
+  // every visit, whether or not a location is still saved, so they check it
+  // before they pick items. The short delay lets the saved preferences land
+  // first, so the saved location can be named in the message.
   useEffect(() => {
     if (isAdmin || !member?.member_id) return undefined
-    if (deliveryBranchCode) {
-      setLocationGuideOpen(false)
-      return undefined
-    }
     if (!branches.length) return undefined
-    let seen = false
-    try {
-      seen = localStorage.getItem(`locationGuideSeen_${member.member_id}`) === '1'
-    } catch {}
-    if (seen) return undefined
     const timer = setTimeout(() => setLocationGuideOpen(true), 900)
     return () => clearTimeout(timer)
-  }, [isAdmin, member?.member_id, deliveryBranchCode, branches.length])
+  }, [isAdmin, member?.member_id, branches.length])
 
-  const closeLocationGuide = () => {
-    setLocationGuideOpen(false)
-    try {
-      if (member?.member_id) localStorage.setItem(`locationGuideSeen_${member.member_id}`, '1')
-    } catch {}
-  }
+  const closeLocationGuide = () => setLocationGuideOpen(false)
+
+  const savedDeliveryName =
+    branches.find((b) => b.code === deliveryBranchCode)?.name || ''
 
   // Lookup member + eligibility
   const lookupMember = async () => {
@@ -1369,7 +1358,11 @@ const itemCards = useMemo(() => (
               }}
               message={message}
             />
-            <DeliveryLocationGuide open={locationGuideOpen} onClose={closeLocationGuide} />
+            <DeliveryLocationGuide
+              open={locationGuideOpen}
+              onClose={closeLocationGuide}
+              currentLocation={savedDeliveryName}
+            />
           </div>
         </div>
     </ProtectedRoute>

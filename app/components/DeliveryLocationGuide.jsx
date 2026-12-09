@@ -1,15 +1,15 @@
 // app/components/DeliveryLocationGuide.jsx
-// One-time guide for a member who opens the shop before choosing where the
-// goods should go. The selector lives in the "Branch & Department" card, which
-// sits at the top right of the shop on a wide screen, so the message points
-// there by name instead of adding a second picker.
+// Guide that opens a moment after a member reaches the shop. It points at the
+// delivery-location selector in the "Branch & Department" card, which sits at
+// the top right of the shop, so members select or check it before they pick
+// items. It shows on every visit, and names the saved location if there is one.
 'use client'
 
 import { MapPin } from 'lucide-react'
 import Modal from './ui/Modal'
 import Button from './ui/Button'
 
-export default function DeliveryLocationGuide({ open, onClose }) {
+export default function DeliveryLocationGuide({ open, onClose, currentLocation }) {
   return (
     <Modal
       open={open}
@@ -26,9 +26,16 @@ export default function DeliveryLocationGuide({ open, onClose }) {
           <p className="text-sm font-medium text-fg">
             Select your delivery location at the top right of this page.
           </p>
-          <p className="mt-1 text-xs text-muted">
-            The items and prices in the shop depend on the location you pick.
-          </p>
+          {currentLocation ? (
+            <p className="mt-1 text-xs text-muted">
+              Saved location: <span className="font-semibold text-fg">{currentLocation}</span>. Change it
+              at the top right if this order goes elsewhere.
+            </p>
+          ) : (
+            <p className="mt-1 text-xs text-muted">
+              The items and prices in the shop depend on the location you pick.
+            </p>
+          )}
         </div>
       </div>
     </Modal>
