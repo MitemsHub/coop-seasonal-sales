@@ -184,17 +184,22 @@ function ExhibitionShopContent() {
                   <div className="min-w-0">
                     <h2 className="text-sm font-semibold text-fg">Select your Delivery Location</h2>
                     <p className="truncate text-chips text-muted">
-                      {branchName ? `${branchName} · stands and pickup shown for this location` : 'Stands and pickup shown for this location'}
+                      {hasChosenLocation
+                        ? `${branchName} · stands and pickup shown for this location`
+                        : 'Pick a location to see the stands and products'}
                     </p>
                   </div>
                 </div>
                 <select
                   id="delivery-location"
-                  value={branchCode}
+                  value={hasChosenLocation ? branchCode : ''}
                   onChange={(e) => changeBranch(e.target.value)}
                   aria-label="Select your Delivery Location"
                   className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-fg focus:border-brand focus:outline-none sm:w-64"
                 >
+                  <option value="" disabled>
+                    Select your location
+                  </option>
                   {availableBranches.map((b) => (
                     <option key={b.code} value={b.code}>{b.name}</option>
                   ))}

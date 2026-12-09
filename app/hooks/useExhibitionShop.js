@@ -161,27 +161,47 @@ export default function useExhibitionShop({ pageSize = 24, initialVendorId = nul
       setStandsLoading(false)
       return undefined
     }
-    const code = catalog?.branch_code || branchCode
+    // The member's own pick wins: the catalogue's branch is what the server
+    // resolved before a pick, so it must not keep the rail on an old location
+    // after the member changes it.
+    const code = pickedBranch || catalog?.branch_code || branchCode
     if (!code || railBranchRef.current === code) return undefined
     railBranchRef.current = code
     const ticket = ++railTicketRef.current
     const controller = new AbortController()
+    let attempt = 0
+    let retryTimer = null
     setStandsLoading(true)
-    fetch(`/api/exhibition/stands/rail?branch_code=${encodeURIComponent(code)}`, { signal: controller.signal })
-      .then((r) => r.json())
-      .then((json) => {
-        if (json?.ok && ticket === railTicketRef.current) setStands(json.stands || [])
-      })
-      .catch(() => {
-        // Let the next render try this location again rather than leaving the
-        // shop without a strip for the visit.
-        if (ticket === railTicketRef.current) railBranchRef.current = ''
-      })
-      .finally(() => {
-        if (ticket === railTicketRef.current) setStandsLoading(false)
-      })
-    return () => controller.abort()
-  }, [branchCode, catalog?.branch_code, enabled, memberId])
+
+    const load = () => {
+      fetch(`/api/exhibition/stands/rail?branch_code=${encodeURIComponent(code)}`, { signal: controller.signal })
+        .then((r) => r.json())
+        .then((json) => {
+          if (ticket !== railTicketRef.current) return
+          if (!json?.ok) throw new Error(json?.error || 'Could not load the stands')
+          setStands(json.stands || [])
+          setStandsLoading(false)
+        })
+        .catch((e) => {
+          if (ticket !== railTicketRef.current || e?.name === 'AbortError') return
+          // One quiet retry, then let a later render try this location again
+          // rather than leaving the shop without a strip for the visit.
+          if (attempt < 1) {
+            attempt += 1
+            retryTimer = setTimeout(load, 1200)
+            return
+          }
+          railBranchRef.current = ''
+          setStandsLoading(false)
+        })
+    }
+    load()
+
+    return () => {
+      clearTimeout(retryTimer)
+      controller.abort()
+    }
+  }, [branchCode, pickedBranch, catalog?.branch_code, enabled, memberId])
 
   // A saved pickup location that is no longer selling must not strand the
   // shop on an empty catalogue: move to a branch that is open. No saved
@@ -268,7 +288,7 @@ export default function useExhibitionShop({ pageSize = 24, initialVendorId = nul
     // True once the member picked a location, or already picked one in an
     // earlier visit. The member's own branch alone does not count — the shop
     // asks them to confirm a location before it shows stock.
-    hasChosenLocation: choiceMade || Boolean(savedBranch),
+    hasChosenLocation: choiceMade,
     // The number of products the branch holds, regardless of filters.
     branchTotal: Number(catalog?.branch_total || 0),
   }
