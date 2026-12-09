@@ -1,0 +1,27 @@
+// app/components/DeliveryLocationGuide.test.jsx
+// The shop guide has one job: tell the member where to choose the delivery
+// location, and go away when they say they have read it.
+
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import DeliveryLocationGuide from './DeliveryLocationGuide'
+
+describe('DeliveryLocationGuide', () => {
+  it('points at the top right of the page', () => {
+    render(<DeliveryLocationGuide open onClose={() => {}} />)
+    expect(screen.getByRole('dialog', { name: /choose your delivery location/i })).toBeTruthy()
+    expect(screen.getByText(/top right of this page/i)).toBeTruthy()
+  })
+
+  it('renders nothing while closed', () => {
+    render(<DeliveryLocationGuide open={false} onClose={() => {}} />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('closes when the member taps Got it', () => {
+    const onClose = vi.fn()
+    render(<DeliveryLocationGuide open onClose={onClose} />)
+    fireEvent.click(screen.getByRole('button', { name: /got it/i }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})

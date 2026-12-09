@@ -28,6 +28,7 @@ import { touchCart } from '@/lib/cartTouch'
 import ProtectedRoute from '../components/ProtectedRoute'
 import CartStickyBar from '../components/CartStickyBar'
 import ContinueShoppingBanner from '../components/ContinueShoppingBanner'
+import DeliveryLocationGuide from '../components/DeliveryLocationGuide'
 import { useAuth } from '../contexts/AuthContext'
 import useCartCount from '../hooks/useCartCount'
 import { useToast } from '../components/ui/Toast'
@@ -123,6 +124,9 @@ function ShopPageContent() {
   const [itemsBusy, setItemsBusy] = useState(false)
   const [ordersCount, setOrdersCount] = useState(null)
   const [shoppingOpen, setShoppingOpen] = useState(true)
+  // Shown once per member when they reach the shop with no delivery location
+  // yet, so they know where to choose it before picking items.
+  const [locationGuideOpen, setLocationGuideOpen] = useState(false)
   const [selectedCategory, setSelectedCategory] = useState(null)
 
   // Safe JSON helper
@@ -443,6 +447,33 @@ function ShopPageContent() {
       sessionStorage.removeItem('navigatingFromCart')
     }
   }, [memberId])
+
+  // Guide to the delivery-location selector: only for a signed-in member, only
+  // while no location is chosen, and only until they have seen it once. The
+  // short delay lets the saved preferences land first, so a returning member
+  // with a location stored never sees it.
+  useEffect(() => {
+    if (isAdmin || !member?.member_id) return undefined
+    if (deliveryBranchCode) {
+      setLocationGuideOpen(false)
+      return undefined
+    }
+    if (!branches.length) return undefined
+    let seen = false
+    try {
+      seen = localStorage.getItem(`locationGuideSeen_${member.member_id}`) === '1'
+    } catch {}
+    if (seen) return undefined
+    const timer = setTimeout(() => setLocationGuideOpen(true), 900)
+    return () => clearTimeout(timer)
+  }, [isAdmin, member?.member_id, deliveryBranchCode, branches.length])
+
+  const closeLocationGuide = () => {
+    setLocationGuideOpen(false)
+    try {
+      if (member?.member_id) localStorage.setItem(`locationGuideSeen_${member.member_id}`, '1')
+    } catch {}
+  }
 
   // Lookup member + eligibility
   const lookupMember = async () => {
@@ -1338,6 +1369,7 @@ const itemCards = useMemo(() => (
               }}
               message={message}
             />
+            <DeliveryLocationGuide open={locationGuideOpen} onClose={closeLocationGuide} />
           </div>
         </div>
     </ProtectedRoute>
