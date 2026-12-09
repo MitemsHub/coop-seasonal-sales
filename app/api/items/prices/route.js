@@ -22,13 +22,19 @@ export async function GET(req) {
       return !error
     }
 
+    // The admin order desk fills a cycle it chose. Asked for one, this route
+    // prices that cycle's shelf; everyone else still gets the active cycle
+    // (or the newest one) exactly as before.
+    const cycleParam = searchParams.get('cycle')
+    const requestedCycleId = /^\d+$/.test(String(cycleParam || '')) ? Number(cycleParam) : null
+
     const [markupsHasCycle, viewHasCycle] = await Promise.all([
       hasColumn('branch_item_markups', 'cycle_id'),
       hasColumn('v_inventory_status', 'cycle_id')
     ])
 
-    let activeCycleId = null
-    if (markupsHasCycle || viewHasCycle) {
+    let activeCycleId = requestedCycleId
+    if (!activeCycleId && (markupsHasCycle || viewHasCycle)) {
       let { data: active, error: activeErr } = await supabase.from('cycles').select('id').eq('is_active', true).maybeSingle()
       if (activeErr) {
         const msg = String(activeErr?.message || '')

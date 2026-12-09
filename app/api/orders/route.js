@@ -41,21 +41,45 @@ export async function POST(req) {
       return NextResponse.json({ ok: false, error: 'Missing required fields' }, { status: 400 })
     }
 
-    const { data: activeCycle, error: cycleErr } = await supabase
-      .from('cycles')
-      .select('id, starts_at, ends_at')
-      .eq('is_active', true)
-      .maybeSingle()
-    if (cycleErr) return NextResponse.json({ ok: false, error: cycleErr.message }, { status: 500 })
-    if (!activeCycle?.id) return NextResponse.json({ ok: false, error: 'No active cycle found' }, { status: 400 })
+    // The admin desk names the cycle it is filling (the desk offers the cycle
+    // list, newest first). A member always orders in the active cycle — a
+    // cycle id in a member's body is ignored, like memberId above.
+    const requestedCycleId = Number(body.cycleId)
+    const cycleChosenByAdmin =
+      scope.role === 'admin' && Number.isInteger(requestedCycleId) && requestedCycleId > 0
 
-    // Reject orders outside the cycle date window
-    const now = Date.now()
-    if (activeCycle.starts_at && new Date(activeCycle.starts_at).getTime() > now) {
-      return NextResponse.json({ ok: false, error: 'This cycle has not started yet. Orders open on ' + new Date(activeCycle.starts_at).toLocaleDateString() }, { status: 400 })
+    let activeCycle = null
+    if (cycleChosenByAdmin) {
+      const { data: chosenCycle, error: chosenErr } = await supabase
+        .from('cycles')
+        .select('id, code, name, starts_at, ends_at')
+        .eq('id', requestedCycleId)
+        .maybeSingle()
+      if (chosenErr) return NextResponse.json({ ok: false, error: chosenErr.message }, { status: 500 })
+      if (!chosenCycle?.id) return NextResponse.json({ ok: false, error: 'That cycle does not exist' }, { status: 400 })
+      activeCycle = chosenCycle
+    } else {
+      const { data: active, error: cycleErr } = await supabase
+        .from('cycles')
+        .select('id, code, name, starts_at, ends_at')
+        .eq('is_active', true)
+        .maybeSingle()
+      if (cycleErr) return NextResponse.json({ ok: false, error: cycleErr.message }, { status: 500 })
+      if (!active?.id) return NextResponse.json({ ok: false, error: 'No active cycle found' }, { status: 400 })
+      activeCycle = active
     }
-    if (activeCycle.ends_at && new Date(activeCycle.ends_at).getTime() <= now) {
-      return NextResponse.json({ ok: false, error: 'This cycle has ended. Please wait for the next cycle to open.' }, { status: 400 })
+
+    // Reject orders outside the cycle date window. An admin who picked the
+    // cycle on purpose skips this: recording a late order in a closed season
+    // is the desk's job, and the picker shows the closed cycle as closed.
+    const now = Date.now()
+    if (!cycleChosenByAdmin) {
+      if (activeCycle.starts_at && new Date(activeCycle.starts_at).getTime() > now) {
+        return NextResponse.json({ ok: false, error: 'This cycle has not started yet. Orders open on ' + new Date(activeCycle.starts_at).toLocaleDateString() }, { status: 400 })
+      }
+      if (activeCycle.ends_at && new Date(activeCycle.ends_at).getTime() <= now) {
+        return NextResponse.json({ ok: false, error: 'This cycle has ended. Please wait for the next cycle to open.' }, { status: 400 })
+      }
     }
 
     const [ordersHasCycle, pricesHasCycle, markupsHasCycle] = await Promise.all([
@@ -411,7 +435,7 @@ export async function POST(req) {
     if (rpcErr) return NextResponse.json({ ok:false, error: rpcErr.message }, { status:500 })
     if (!rpcResult?.ok) return NextResponse.json({ ok:false, error: rpcResult?.error || 'Order creation failed' }, { status:400 })
 
-    return NextResponse.json({ ok:true, order_id: rpcResult.order_id, total: finalTotal, paymentOption, eligibility: rpcResult.eligibility, interest: loanInterest })
+    return NextResponse.json({ ok:true, order_id: rpcResult.order_id, total: finalTotal, paymentOption, eligibility: rpcResult.eligibility, interest: loanInterest, cycle_id: activeCycle.id, cycle_name: activeCycle.name || '' })
   } catch (e) {
     return NextResponse.json({ ok:false, error:e.message || 'Unknown error' }, { status:500 })
   }

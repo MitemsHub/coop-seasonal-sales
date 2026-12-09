@@ -32,6 +32,10 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
 
   const [branches, setBranches] = useState([])
   const [branchCode, setBranchCode] = useState('')
+  // Which cycle the order is filed under. The desk fills the latest cycle by
+  // default and can drop back to an earlier one it still has to record.
+  const [cycles, setCycles] = useState([])
+  const [cycleId, setCycleId] = useState('')
   const [items, setItems] = useState([])
   const [itemsLoading, setItemsLoading] = useState(false)
   const [itemTerm, setItemTerm] = useState('')
@@ -53,6 +57,7 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
     setEligibility(null)
     setEligibilityLoading(false)
     setBranchCode('')
+    setCycleId('')
     setItems([])
     setItemsLoading(false)
     setItemTerm('')
@@ -76,6 +81,7 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
     setMember(null)
     setEligibility(null)
     setBranchCode('')
+    setCycleId('')
     setItems([])
     setQty({})
     setDepartment('')
@@ -97,6 +103,17 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
       .then((res) => res.json())
       .then((json) => {
         if (alive && json?.ok) setDepartments(Array.isArray(json.departments) ? json.departments : [])
+      })
+      .catch(() => {})
+    // /api/admin/cycles answers newest first, so the first row is the latest.
+    // That is the cycle the desk fills unless someone picks another one.
+    fetch('/api/admin/cycles', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((json) => {
+        if (!alive || !json?.ok) return
+        const list = Array.isArray(json.cycles) ? json.cycles : []
+        setCycles(list)
+        if (list[0]?.id != null) setCycleId(String(list[0].id))
       })
       .catch(() => {})
     return () => {
@@ -135,7 +152,7 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
   // The location's own shelf and prices. Same endpoint the member shop reads,
   // so the desk sees exactly what the member would see.
   useEffect(() => {
-    if (!open || !branchCode) {
+    if (!open || !branchCode || !cycleId) {
       setItems([])
       setQty({})
       return undefined
@@ -143,7 +160,7 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
     let alive = true
     setItemsLoading(true)
     setQty({})
-    fetch(`/api/items/prices?branch=${encodeURIComponent(branchCode)}`, { cache: 'no-store' })
+    fetch(`/api/items/prices?branch=${encodeURIComponent(branchCode)}&cycle=${encodeURIComponent(cycleId)}`, { cache: 'no-store' })
       .then(async (res) => {
         const json = await res.json().catch(() => null)
         if (!json?.ok) throw new Error(json?.error || 'Could not load items for this location')
@@ -164,7 +181,7 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
     return () => {
       alive = false
     }
-  }, [open, branchCode])
+  }, [open, branchCode, cycleId])
 
   // Available savings and loan room, for the desk's benefit only — the order
   // route enforces both when it is submitted.
@@ -233,6 +250,7 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
   const submit = async () => {
     setError('')
     if (!member) return setError('Choose the member first.')
+    if (!cycleId) return setError('Choose the cycle.')
     if (!branchCode) return setError('Choose the delivery location.')
     if (!department) return setError('Choose the department.')
     if (totals.units <= 0) return setError('Add at least one item.')
@@ -247,6 +265,7 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           memberId: member.member_id,
+          cycleId: Number(cycleId),
           deliveryBranchCode: branchCode,
           departmentName: department,
           paymentOption: payment,
@@ -260,6 +279,7 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
         total: json.total,
         payment_option: json.paymentOption || payment,
         interest: json.interest || 0,
+        cycle_name: json.cycle_name || cycleName,
         member,
       })
       onCreated?.(json)
@@ -271,6 +291,7 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
   }
 
   const branch = branches.find((b) => String(b.code) === String(branchCode))
+  const cycleName = cycles.find((c) => String(c.id) === String(cycleId))?.name || ''
 
   return (
     <DraggableModal
@@ -288,6 +309,7 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
               <p className="mt-0.5 text-xs text-muted">
                 {created.member?.full_name || created.member?.member_id} · {branch ? `${branch.name} (${branch.code})` : branchCode} ·{' '}
                 {created.payment_option}
+                {created.cycle_name ? ` · ${created.cycle_name}` : ''}
               </p>
               <p className="mt-2 text-lg font-bold tabular-nums text-fg">{money(created.total)}</p>
               {created.interest > 0 && (
@@ -384,7 +406,26 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
           </section>
 
           {/* Delivery location + department + payment */}
-          <section className="grid grid-cols-1 gap-3 rounded-2xl border border-line p-3 sm:grid-cols-3">
+          <section className="grid grid-cols-1 gap-3 rounded-2xl border border-line p-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-subtext" htmlFor="food-order-cycle">
+                Cycle
+              </label>
+              <select
+                id="food-order-cycle"
+                value={cycleId}
+                onChange={(e) => setCycleId(e.target.value)}
+                className={inputCls}
+              >
+                <option value="">Select cycle</option>
+                {cycles.map((c) => (
+                  <option key={c.id} value={String(c.id)}>
+                    {c.name || c.code}
+                    {c.is_active ? ' · active' : ' · closed'}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div>
               <label className="mb-1 block text-[11px] font-medium text-subtext" htmlFor="food-order-branch">
                 Delivery location
@@ -463,7 +504,7 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
 
             {!branchCode ? (
               <p className="rounded-xl border border-dashed border-line px-3 py-6 text-center text-sm text-muted">
-                Choose the delivery location first. Its items and prices load after that.
+                Choose the cycle and the delivery location first. Their items and prices load after that.
               </p>
             ) : itemsLoading ? (
               <div className="flex items-center justify-center gap-2 rounded-xl border border-line px-3 py-8 text-sm text-muted">
@@ -540,7 +581,7 @@ export default function FoodOrderModal({ open, onClose, onCreated }) {
               <Button variant="secondary" onClick={onClose} disabled={submitting}>
                 Cancel
               </Button>
-              <Button onClick={submit} loading={submitting} disabled={!member || !branchCode || !department || totals.units <= 0}>
+              <Button onClick={submit} loading={submitting} disabled={!member || !cycleId || !branchCode || !department || totals.units <= 0}>
                 Create order
               </Button>
             </div>
