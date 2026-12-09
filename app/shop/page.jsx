@@ -124,9 +124,10 @@ function ShopPageContent() {
   const [itemsBusy, setItemsBusy] = useState(false)
   const [ordersCount, setOrdersCount] = useState(null)
   const [shoppingOpen, setShoppingOpen] = useState(true)
-  // Shown once per member when they reach the shop with no delivery location
-  // yet, so they know where to choose it before picking items.
-  const [locationGuideOpen, setLocationGuideOpen] = useState(false)
+  // Guide to the delivery location. It opens as soon as the member reaches the
+  // shop, on every visit, and waits for nothing: not the member lookup, not the
+  // branch list, not a timer. Only an admin shopping on behalf skips it.
+  const [locationGuideOpen, setLocationGuideOpen] = useState(() => !isAdmin)
   const [selectedCategory, setSelectedCategory] = useState(null)
 
   // Safe JSON helper
@@ -447,17 +448,6 @@ function ShopPageContent() {
       sessionStorage.removeItem('navigatingFromCart')
     }
   }, [memberId])
-
-  // Guide to the delivery-location selector: shown to every signed-in member on
-  // every visit, whether or not a location is still saved, so they check it
-  // before they pick items. The short delay lets the saved preferences land
-  // first, so the saved location can be named in the message.
-  useEffect(() => {
-    if (isAdmin || !member?.member_id) return undefined
-    if (!branches.length) return undefined
-    const timer = setTimeout(() => setLocationGuideOpen(true), 900)
-    return () => clearTimeout(timer)
-  }, [isAdmin, member?.member_id, branches.length])
 
   const closeLocationGuide = () => setLocationGuideOpen(false)
 
