@@ -3,13 +3,13 @@
 //
 // GET  — the last ten removals, newest first, with whether each was restored.
 // POST { snapshot_id } — put that run's order lines back, recalculate each
-//      order's total/item count, and reopen an order the removal cancelled
+//      order's total, and reopen an order the removal cancelled
 //      (only while it is still Cancelled). The snapshot is stamped restored only
 //      when every line and every order succeeded; a partial run stays open so
 //      the same restore can be retried, and the response names what is left.
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabaseServer'
-import { insertWithOptionalField, selectWithOptionalColumn, updateWithOptionalField } from '@/lib/optionalColumn'
+import { insertWithOptionalField } from '@/lib/optionalColumn'
 import { validateSession } from '@/lib/validation'
 
 export const runtime = 'nodejs'
@@ -153,13 +153,11 @@ export async function POST(request) {
       const orderId = state.order_id
       if (orderId == null) continue
 
-      // orders.total_qty is absent on the live food schema; asking for it by
-      // name fails the whole read, so it is read only where it exists.
-      const { data: orderRow, error: orderErr } = await selectWithOptionalColumn(
-        'order_id, status, payment_option, cycle_id, total_amount, total_qty',
-        'total_qty',
-        (cols) => supabase.from('orders').select(cols).eq('order_id', orderId).maybeSingle()
-      )
+      const { data: orderRow, error: orderErr } = await supabase
+        .from('orders')
+        .select('order_id, status, payment_option, cycle_id, total_amount')
+        .eq('order_id', orderId)
+        .maybeSingle()
       if (orderErr) {
         const failure = { order_id: orderId, error: orderErr.message }
         failedOrders.push(failure)
@@ -179,7 +177,6 @@ export async function POST(request) {
       }
 
       const base = (remainingLines || []).reduce((sum, l) => sum + Number(l.amount || 0), 0)
-      const totalQty = (remainingLines || []).reduce((sum, l) => sum + Number(l.qty || 0), 0)
 
       let total = base
       if (orderRow?.payment_option === 'Loan') {
@@ -189,9 +186,10 @@ export async function POST(request) {
       }
       const roundedTotal = Math.round(total * 100) / 100
 
+      // orders has no total_qty column; the order screens count items from the
+      // lines, so the restore writes the money and nothing else.
       const patch = {
         total_amount: roundedTotal,
-        total_qty: totalQty,
         updated_at: new Date().toISOString(),
       }
       // A removal that took every item cancelled the order. Reopen it only if
@@ -204,9 +202,7 @@ export async function POST(request) {
         patch.status = state.status
       }
 
-      const { error: updErr } = await updateWithOptionalField(patch, 'total_qty', (p) =>
-        supabase.from('orders').update(p).eq('order_id', orderId)
-      )
+      const { error: updErr } = await supabase.from('orders').update(patch).eq('order_id', orderId)
       if (updErr) {
         const failure = { order_id: orderId, error: updErr.message }
         failedOrders.push(failure)
@@ -217,7 +213,6 @@ export async function POST(request) {
         order_id: orderId,
         status: patch.status || orderRow?.status || '',
         total_amount: roundedTotal,
-        total_qty: totalQty,
         cycle_id: orderRow?.cycle_id ?? state.cycle_id ?? snapshot.cycle_id ?? null,
       })
     }
@@ -278,7 +273,6 @@ export async function POST(request) {
             branch_code: snapshot.branch_code || '',
             order_status: order.status,
             total_amount: order.total_amount,
-            total_qty: order.total_qty,
             requested_skus: snapshot.requested_skus || [],
           },
         })

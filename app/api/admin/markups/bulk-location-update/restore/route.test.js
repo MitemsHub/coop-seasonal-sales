@@ -184,7 +184,7 @@ describe('POST bulk-location-update/restore — auth and guards', () => {
 })
 
 describe('POST bulk-location-update/restore — putting the removal back', () => {
-  it('re-inserts the deleted lines at their original price and recalculates total and qty', async () => {
+  it('re-inserts the deleted lines at their original price and recalculates the total', async () => {
     const data = makeSupabase()
     createClient.mockReturnValue(data)
     const res = await POST(req({ snapshot_id: 5 }))
@@ -207,14 +207,15 @@ describe('POST bulk-location-update/restore — putting the removal back', () =>
     // Cash order: nothing but the line totals.
     const cash = data.state.orderPatches.find((p) => p.order_id === 10)
     expect(cash.total_amount).toBe(1500) // 500 remaining + 1000 restored
-    expect(cash.total_qty).toBe(10) // 3 remaining + 7 restored
+    // orders has no total_qty column — the restore writes money only.
+    expect(cash).not.toHaveProperty('total_qty')
     expect(cash.status).toBeUndefined()
     expect(b.restored_orders.find((o) => o.order_id === 10).total_amount).toBe(1500)
 
-    // Loan order: base 1000 + 10% cycle interest = 1100, three units.
+    // Loan order: base 1000 + 10% cycle interest = 1100.
     const loan = data.state.orderPatches.find((p) => p.order_id === 11)
     expect(loan.total_amount).toBe(1100)
-    expect(loan.total_qty).toBe(3)
+    expect(loan).not.toHaveProperty('total_qty')
     expect(loan.status).toBeUndefined()
 
     // The snapshot is marked restored and the audit log records the undo.
