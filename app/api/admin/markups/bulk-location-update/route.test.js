@@ -18,7 +18,7 @@ import { validateSession } from '@/lib/validation'
 const ok = { ...new Response().clone(), json: async () => ({}) }
 const json = (obj, init) => new Response(JSON.stringify(obj), { status: 200, ...init })
 
-function makeSupabase({ orders = [], lines = [], items = [], cycleColErr = null, branchErr = null, missingTotalQty = false } = {}) {
+function makeSupabase({ orders = [], lines = [], items = [], cycleColErr = null, branchErr = null, snapshotInsert = { data: { id: 77 }, error: null } } = {}) {
   const del = vi.fn(() => Promise.resolve({ error: null }))
   const updatedOrders = []
   const upd = vi.fn((patch) => ({ eq: (col, val) => {
@@ -39,16 +39,6 @@ function makeSupabase({ orders = [], lines = [], items = [], cycleColErr = null,
     from(table) {
       const update = (patch) => ({
         eq: (_col, val) => {
-          // Emulate a deployed food schema with no orders.total_qty: PostgREST
-          // rejects the whole PATCH when one column is unknown.
-          if (missingTotalQty && 'total_qty' in patch) {
-            return Promise.resolve({
-              error: {
-                code: 'PGRST204',
-                message: "Could not find the 'total_qty' column of 'orders' in the schema cache",
-              },
-            })
-          }
           const order = updatedOrders.find((o) => o.order_id === val)
           if (order) Object.assign(order, patch)
           else updatedOrders.push({ order_id: val, ...patch })
@@ -57,6 +47,13 @@ function makeSupabase({ orders = [], lines = [], items = [], cycleColErr = null,
         },
       })
       const baseUpdate = { update }
+      if (table === 'order_removal_snapshots') {
+        return {
+          insert: () => ({
+            select: () => ({ single: () => Promise.resolve(snapshotInsert) }),
+          }),
+        }
+      }
       if (table === 'audit_log') {
         return {
           insert: (row) => {
@@ -222,13 +219,13 @@ describe('POST bulk-location-update — happy paths', () => {
     // Order 10: total 200 loan-based → remaining 100 base; loan 10% → 110
     const o10 = data.updatedOrders.find((o) => o.order_id === 10)
     expect(o10.total_amount).toBe(110)
-    // total_qty follows the lines that remain (order 10 keeps PALM-OIL qty 1)
-    expect(o10.total_qty).toBe(1)
+    // orders has no total_qty column, so nothing writes an item count.
+    expect(o10).not.toHaveProperty('total_qty')
     // Order 11: nothing left → auto-cancelled and zeroed
     const o11 = data.updatedOrders.find((o) => o.order_id === 11)
     expect(o11.status).toBe('Cancelled')
     expect(o11.total_amount).toBe(0)
-    expect(o11.total_qty).toBe(0)
+    expect(o11).not.toHaveProperty('total_qty')
 
     // One audit row per affected order, with the SKU, totals and actor
     expect(data.audit).toHaveLength(2)
@@ -295,37 +292,26 @@ describe('POST bulk-location-update — happy paths', () => {
     expect(data.audit).toHaveLength(0)
   })
 
-  it('writes the recalculated total even when orders.total_qty does not exist', async () => {
+  it('says a run cannot be restored when its snapshot could not be saved', async () => {
     data = makeSupabase({
-      missingTotalQty: true,
+      snapshotInsert: {
+        data: null,
+        error: { code: '42P01', message: 'relation "order_removal_snapshots" does not exist' },
+      },
       items: [{ item_id: 1, sku: 'RICE50KG' }],
       orders: [
-        { order_id: 50, status: 'Posted', total_amount: 300, payment_option: 'Cash', delivery_branch_id: 7, cycle_id: 99 },
-        { order_id: 51, status: 'Posted', total_amount: 200, payment_option: 'Cash', delivery_branch_id: 7, cycle_id: 99 },
+        { order_id: 60, status: 'Pending', total_amount: 500, payment_option: 'Cash', delivery_branch_id: 7, cycle_id: 99 },
       ],
-      lines: [
-        { id: 1, order_id: 50, item_id: 1, qty: 1, unit_price: 100, amount: 100 }, // removed
-        { id: 2, order_id: 50, item_id: 3, qty: 1, unit_price: 200, amount: 200 }, // kept
-        { id: 3, order_id: 51, item_id: 1, qty: 2, unit_price: 100, amount: 200 }, // removed, last one
-      ],
+      lines: [{ id: 1, order_id: 60, item_id: 1, qty: 1, unit_price: 250, amount: 250 }],
     })
     createClient.mockReturnValue(data)
     const res = await POST(req({ branch_code: 'ABE', skus: ['RICE50KG'], cycle_id: 99 }))
     const b = await res.json()
+    // The removal still happened — there is simply no undo for it.
     expect(b.ok).toBe(true)
-    // No red errors: the item count is dropped, not the removal.
-    expect(b.errors).toEqual([])
-    const o50 = data.updatedOrders.find((o) => o.order_id === 50)
-    expect(o50.total_amount).toBe(200) // the line that stayed
-    expect(o50.total_qty).toBeUndefined()
-    // Order 51 is emptied — it still gets cancelled, just without the count.
-    const o51 = data.updatedOrders.find((o) => o.order_id === 51)
-    expect(o51.status).toBe('Cancelled')
-    expect(o51.total_amount).toBe(0)
-    // The audit row still reports the item count it calculated from the lines.
-    const audit50 = data.audit.find((a) => a.order_id === '50')
-    expect(audit50.detail.new_total).toBe(200)
-    expect(audit50.detail.new_total_qty).toBe(1)
+    expect(b.removed_lines).toBe(1)
+    expect(b.snapshot_id).toBeNull()
+    expect(b.errors.some((e) => e.order_id === null && /^Snapshot:/.test(e.error))).toBe(true)
   })
 
   it('respects status filter (never touches Cancelled orders)', async () => {

@@ -608,6 +608,22 @@ export default function AdminMarkupsPage() {
   const bulkConfirmBlocked =
     bulkPreviewLoading || Boolean(bulkPreviewError) || !bulkPreview || bulkPreview.removed_lines === 0
 
+  // A run whose snapshot could not be saved has no undo: the lines are gone and
+  // there is nothing to put back. Say that in words and offer no Restore button
+  // for this run — the snapshot error is shown with it, not as a bare red line.
+  const bulkSnapshotMissing =
+    Boolean(bulkResult?.ok) &&
+    Number(bulkResult?.removed_lines || 0) > 0 &&
+    !bulkResult?.snapshot_id
+  const bulkRunErrors = (bulkResult?.errors || []).filter(
+    (e) =>
+      !(
+        bulkSnapshotMissing &&
+        e.order_id == null &&
+        /^snapshot:/i.test(String(e.error || '').trim())
+      )
+  )
+
   return (
     <ProtectedRoute allowedRoles={['admin']}>
       <div className="p-3 sm:p-4 md:p-6 max-w-7xl mx-auto">
@@ -1034,7 +1050,7 @@ export default function AdminMarkupsPage() {
                     Affected orders: {bulkResult.affected_orders} | Removed lines: {bulkResult.removed_lines}
                   </p>
                 )}
-                {bulkResult.snapshot_id && (
+                {bulkResult.snapshot_id ? (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <span className="text-xs text-muted">A snapshot of the removed lines is saved.</span>
                     <Button
@@ -1046,7 +1062,13 @@ export default function AdminMarkupsPage() {
                       Restore this removal
                     </Button>
                   </div>
-                )}
+                ) : bulkSnapshotMissing ? (
+                  <p className="mt-2 rounded-lg border border-warning-border bg-warning-bg px-2.5 py-2 text-xs text-warning-fg">
+                    <span className="font-semibold">The items were removed, but this run cannot be restored.</span>{' '}
+                    The undo snapshot was not saved, so there is no copy of the deleted lines. Add the items back by
+                    hand if this removal was a mistake.
+                  </p>
+                ) : null}
                 {bulkRestoreNotice && <p className="mt-2 text-xs text-fg">{bulkRestoreNotice}</p>}
                 <RestoreLeftover items={bulkRestoreLeft} />
                 {bulkResult.missing_skus?.length > 0 && (
@@ -1054,11 +1076,12 @@ export default function AdminMarkupsPage() {
                     ⚠️ SKUs not found: {bulkResult.missing_skus.join(', ')}
                   </p>
                 )}
-                {bulkResult.errors?.length > 0 && (
+                {bulkRunErrors.length > 0 && (
                   <p className="mt-1 text-xs text-danger-fg">
-                    {/* Run-wide problems (a snapshot that could not be saved)
-                        carry no order id — they used to print as "Order #null". */}
-                    Errors: {bulkResult.errors.map((e) => (e.order_id != null ? `Order #${e.order_id}: ${e.error}` : e.error)).join('; ')}
+                    {/* Run-wide problems carry no order id — they used to print
+                        as "Order #null". A snapshot that could not be saved is
+                        already spelled out above, so it is not repeated here. */}
+                    Errors: {bulkRunErrors.map((e) => (e.order_id != null ? `Order #${e.order_id}: ${e.error}` : e.error)).join('; ')}
                   </p>
                 )}
               </div>
