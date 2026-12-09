@@ -21,6 +21,22 @@ describe('DeliveryLocationGuide', () => {
     expect(screen.getByText(/change it\s+at the top right/i)).toBeTruthy()
   })
 
+  it('takes the hint and change hint of the page that uses it', () => {
+    render(
+      <DeliveryLocationGuide
+        open
+        onClose={() => {}}
+        currentLocation="Lagos"
+        hint="Select your delivery location before you shop."
+        savedHint="Change it above if this order goes somewhere else."
+        detail="The stands and prices in this shop depend on the location you pick."
+      />
+    )
+    expect(screen.getByText(/before you shop/i)).toBeTruthy()
+    expect(screen.getByText(/change it above/i)).toBeTruthy()
+    expect(screen.queryByText(/top right/i)).toBeNull()
+  })
+
   it('renders nothing while closed', () => {
     render(<DeliveryLocationGuide open={false} onClose={() => {}} />)
     expect(screen.queryByRole('dialog')).toBeNull()

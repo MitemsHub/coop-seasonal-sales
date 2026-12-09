@@ -1,15 +1,24 @@
 // app/components/DeliveryLocationGuide.jsx
-// Guide that opens a moment after a member reaches the shop. It points at the
-// delivery-location selector in the "Branch & Department" card, which sits at
-// the top right of the shop, so members select or check it before they pick
-// items. It shows on every visit, and names the saved location if there is one.
+// Guide that opens as soon as a member reaches a shop. It points at that
+// shop's delivery-location selector, so members select or check it before they
+// pick items. It shows on every visit, and names the saved location if there
+// is one. The food shop's selector sits at the top right; the exhibition's
+// sits above the shelf, so both the hint and the change hint can be set by the
+// page that uses the guide.
 'use client'
 
 import { MapPin } from 'lucide-react'
 import Modal from './ui/Modal'
 import Button from './ui/Button'
 
-export default function DeliveryLocationGuide({ open, onClose, currentLocation }) {
+export default function DeliveryLocationGuide({
+  open,
+  onClose,
+  currentLocation,
+  hint = 'Select your delivery location at the top right of this page.',
+  savedHint = 'Change it at the top right if this order goes elsewhere.',
+  detail = 'The items and prices in the shop depend on the location you pick.',
+}) {
   return (
     <Modal
       open={open}
@@ -23,18 +32,13 @@ export default function DeliveryLocationGuide({ open, onClose, currentLocation }
           <MapPin className="h-4 w-4" strokeWidth={2.2} />
         </span>
         <div className="min-w-0">
-          <p className="text-sm font-medium text-fg">
-            Select your delivery location at the top right of this page.
-          </p>
+          <p className="text-sm font-medium text-fg">{hint}</p>
           {currentLocation ? (
             <p className="mt-1 text-xs text-muted">
-              Saved location: <span className="font-semibold text-fg">{currentLocation}</span>. Change it
-              at the top right if this order goes elsewhere.
+              Saved location: <span className="font-semibold text-fg">{currentLocation}</span>. {savedHint}
             </p>
           ) : (
-            <p className="mt-1 text-xs text-muted">
-              The items and prices in the shop depend on the location you pick.
-            </p>
+            <p className="mt-1 text-xs text-muted">{detail}</p>
           )}
         </div>
       </div>

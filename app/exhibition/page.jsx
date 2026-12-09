@@ -13,7 +13,7 @@
 // seconds before the first card appeared.
 'use client'
 
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { MapPin, Store } from 'lucide-react'
 import ProtectedRoute from '../components/ProtectedRoute'
@@ -25,6 +25,7 @@ import ExhibitionProductCard from '../components/ExhibitionProductCard'
 import ExhibitionProductSkeleton from '../components/ExhibitionProductSkeleton'
 import ExhibitionLoadMore from '../components/ExhibitionLoadMore'
 import CartStickyBar from '../components/CartStickyBar'
+import DeliveryLocationGuide from '../components/DeliveryLocationGuide'
 import useExhibitionShop from '../hooks/useExhibitionShop'
 import useExhibitionCart from '../hooks/useExhibitionCart'
 import ModuleClosedPanel from '../components/ModuleClosedPanel'
@@ -55,6 +56,10 @@ function ExhibitionShopContent() {
   const { addToCart, qtyOf, cartCount, cartTotal } = useExhibitionCart()
 
   const { q, activeShelf, isFiltering } = filters
+
+  // Delivery-location guide — open as soon as the shop page mounts, so the
+  // member picks or checks the location above before they pick items.
+  const [locationGuideOpen, setLocationGuideOpen] = useState(true)
 
   // Stands come from the season's vendor list (117 rows) plus the server's
   // per-stand product counts — not from the loaded page, so the rail does not
@@ -300,6 +305,15 @@ function ExhibitionShopContent() {
             </>
           )}
         </div>
+
+        <DeliveryLocationGuide
+          open={locationGuideOpen && availableBranches.length > 0}
+          onClose={() => setLocationGuideOpen(false)}
+          currentLocation={branchName}
+          hint="Select your delivery location before you shop."
+          savedHint="Change it above if this order goes somewhere else."
+          detail="The stands and prices in this shop depend on the location you pick."
+        />
 
         <CartStickyBar
           count={cartCount}
