@@ -37,6 +37,19 @@ describe('DeliveryLocationGuide', () => {
     expect(screen.queryByText(/top right/i)).toBeNull()
   })
 
+  it('shows the hint alone when the page turns the detail off', () => {
+    render(
+      <DeliveryLocationGuide
+        open
+        onClose={() => {}}
+        hint="Select your delivery location before you shop."
+        detail={null}
+      />
+    )
+    expect(screen.getByText('Select your delivery location before you shop.')).toBeTruthy()
+    expect(screen.queryByText(/saved location/i)).toBeNull()
+  })
+
   it('renders nothing while closed', () => {
     render(<DeliveryLocationGuide open={false} onClose={() => {}} />)
     expect(screen.queryByRole('dialog')).toBeNull()

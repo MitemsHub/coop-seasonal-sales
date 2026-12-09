@@ -25,6 +25,9 @@ export default function useExhibitionShop({ pageSize = 24, initialVendorId = nul
   // here rather than in the state's initialiser is what lets the first
   // catalogue and rail requests go out together, with the right location.
   const [pickedBranch, setPickedBranch] = useState('')
+  // True only when the member picks a location themselves. The shop shows its
+  // stock after that, so nobody browses a location they did not choose.
+  const [choiceMade, setChoiceMade] = useState(false)
   const savedBranch = useMemo(() => {
     if (!memberId) return ''
     try {
@@ -42,6 +45,7 @@ export default function useExhibitionShop({ pageSize = 24, initialVendorId = nul
   const changeBranch = useCallback(
     (code) => {
       setPickedBranch(code || '')
+      setChoiceMade(true)
       try {
         localStorage.setItem(`${STORAGE_KEY}_${memberId}`, code || '')
       } catch {}
@@ -182,13 +186,15 @@ export default function useExhibitionShop({ pageSize = 24, initialVendorId = nul
   // A saved pickup location that is no longer selling must not strand the
   // shop on an empty catalogue: move to a branch that is open. No saved
   // location is left alone — the server already picked the member's branch, so
-  // this must not cost the first visit a second request.
+  // this must not cost the first visit a second request. The move stays in
+  // memory: it is not the member's choice, so it must neither be saved as one
+  // nor open the shelf before they pick.
   const availableBranches = catalog?.availableBranches || []
   useEffect(() => {
     if (!branchCode || !availableBranches.length) return
     if (availableBranches.some((b) => b.code === branchCode)) return
-    changeBranch(availableBranches[0].code)
-  }, [availableBranches, branchCode, changeBranch])
+    setPickedBranch(availableBranches[0].code)
+  }, [availableBranches, branchCode])
 
   const handleLoadMore = useCallback(async () => {
     if (loadingMore || !hasMore || !memberId) return
@@ -259,6 +265,10 @@ export default function useExhibitionShop({ pageSize = 24, initialVendorId = nul
     branchCode,
     branchName,
     changeBranch,
+    // True once the member picked a location, or already picked one in an
+    // earlier visit. The member's own branch alone does not count — the shop
+    // asks them to confirm a location before it shows stock.
+    hasChosenLocation: choiceMade || Boolean(savedBranch),
     // The number of products the branch holds, regardless of filters.
     branchTotal: Number(catalog?.branch_total || 0),
   }

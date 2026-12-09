@@ -51,6 +51,7 @@ function ExhibitionShopContent() {
     branchCode,
     branchName,
     changeBranch,
+    hasChosenLocation,
     branchTotal,
   } = useExhibitionShop({ pageSize: 24 })
   const { addToCart, qtyOf, cartCount, cartTotal } = useExhibitionCart()
@@ -148,12 +149,14 @@ function ExhibitionShopContent() {
               <p className="mt-1 text-sm text-muted">
                 {loading
                   ? 'Loading this season…'
-                  : `${standCount} stand${standCount === 1 ? '' : 's'} · ${branchTotal.toLocaleString()} product${branchTotal === 1 ? '' : 's'}${catalog?.cycle?.ends_at ? ` · ends ${new Date(catalog.cycle.ends_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}`}
+                  : !hasChosenLocation
+                    ? 'Choose your delivery location to see the stands and products.'
+                    : `${standCount} stand${standCount === 1 ? '' : 's'} · ${branchTotal.toLocaleString()} product${branchTotal === 1 ? '' : 's'}${catalog?.cycle?.ends_at ? ` · ends ${new Date(catalog.cycle.ends_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}`}
               </p>
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {branchName && (
+              {hasChosenLocation && branchName && (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-chips font-medium text-brand">
                   <MapPin className="h-3.5 w-3.5" strokeWidth={2.2} />
                   Pickup: <span className="font-semibold">{branchName}</span>
@@ -201,7 +204,7 @@ function ExhibitionShopContent() {
           )}
 
           {/* 2 — Sticky discovery bar */}
-          <ExhibitionFilterBar filters={filters} className="mb-4" />
+          {hasChosenLocation && <ExhibitionFilterBar filters={filters} className="mb-4" />}
 
           {loading ? (
             <>
@@ -216,6 +219,16 @@ function ExhibitionShopContent() {
                 ))}
               </div>
             </>
+          ) : !hasChosenLocation ? (
+            <div className="rounded-2xl border border-line bg-surface px-4 py-10 text-center">
+              <span className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-xl bg-accent-subtle text-accent">
+                <MapPin className="h-5 w-5" strokeWidth={2} />
+              </span>
+              <p className="mt-3 text-sm font-semibold text-fg">Choose your delivery location to see this shop</p>
+              <p className="mx-auto mt-1 max-w-md text-chips text-muted">
+                Use the Select your Delivery Location box above. The stands, prices and pickup point change with it.
+              </p>
+            </div>
           ) : (
             <>
               {/* 3 — Featured stands (sliding rail) */}
@@ -309,10 +322,8 @@ function ExhibitionShopContent() {
         <DeliveryLocationGuide
           open={locationGuideOpen && availableBranches.length > 0}
           onClose={() => setLocationGuideOpen(false)}
-          currentLocation={branchName}
           hint="Select your delivery location before you shop."
-          savedHint="Change it above if this order goes somewhere else."
-          detail="The stands and prices in this shop depend on the location you pick."
+          detail={null}
         />
 
         <CartStickyBar

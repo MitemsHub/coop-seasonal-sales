@@ -4,7 +4,8 @@
 // pick items. It shows on every visit, and names the saved location if there
 // is one. The food shop's selector sits at the top right; the exhibition's
 // sits above the shelf, so both the hint and the change hint can be set by the
-// page that uses the guide.
+// page that uses the guide. A page can also pass detail={null} to show the
+// hint alone, with no saved location and no second line.
 'use client'
 
 import { MapPin } from 'lucide-react'
@@ -37,9 +38,9 @@ export default function DeliveryLocationGuide({
             <p className="mt-1 text-xs text-muted">
               Saved location: <span className="font-semibold text-fg">{currentLocation}</span>. {savedHint}
             </p>
-          ) : (
+          ) : detail ? (
             <p className="mt-1 text-xs text-muted">{detail}</p>
-          )}
+          ) : null}
         </div>
       </div>
     </Modal>
